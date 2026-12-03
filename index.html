@@ -222,23 +222,6 @@
 
   .mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; word-break: break-word; }
 
-  .sheet-bg {
-    position: fixed; inset: 0; z-index: 10; background: rgba(0,0,0,.4);
-    display: flex; align-items: flex-end; justify-content: center;
-  }
-  .sheet {
-    width: 100%; max-width: 560px; background: var(--bg); border-radius: 14px 14px 0 0;
-    padding: 18px 16px calc(16px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 10px;
-  }
-  .sheet-title { font-weight: 600; font-size: 18px; text-align: center; }
-  .sheet p { margin: 0 0 4px; font-size: 15px; color: var(--muted); text-align: center; }
-  .sheet button {
-    border: 0; border-radius: 12px; background: var(--card); color: var(--accent); cursor: pointer;
-    font: 500 17px/1.3 inherit; font-family: inherit; padding: 12px 14px; display: flex; flex-direction: column; gap: 3px;
-  }
-  .sheet button small { color: var(--muted); font-size: 14px; font-weight: 400; }
-  .sheet button.cancel { color: var(--text); font-weight: 600; align-items: center; }
-
   .msg { padding: 14px 16px; }
   .msg.error { color: var(--error); }
   .empty { text-align: center; color: var(--muted); padding: 60px 20px; }
@@ -353,7 +336,7 @@
       <svg viewBox="0 0 24 24"><path d="M15 4 9 2 3 4v18l6-2 6 2 6-2V2l-6 2zm-1 2.2v13.6l-4-1.3V4.9l4 1.3zM5 5.4l3-1v13.5l-3 1V5.4zm11 13.2V5.1l3-1v13.5l-3 1z"/></svg>
       Luftraum in DIPUL-Karte öffnen
     </button>
-    <div class="footnote" id="dipulNote">Adresse oder Koordinaten werden kopiert – in der DIPUL-Karte einfach in die Suche einfügen.</div>
+    <div class="footnote" id="dipulNote">Öffnet die DIPUL-Karte direkt an dieser Position. Die Koordinaten liegen zusätzlich in der Zwischenablage.</div>
 
     <div class="section-title">Sonne &amp; Weltraumwetter</div>
     <div class="card" id="sun"></div>
@@ -570,7 +553,6 @@
     refreshMetar(f);
     paintHeight();
     paintSun();
-    prepareDipul();
     $("altNote").textContent = gps
       ? "GPS-Höhe ist ungenauer als die Position (oft ±5–15 m). Geländehöhe aus einem Höhenmodell (~90 m Raster)."
       : "GPS-Höhe gibt es nur bei „Mein Standort“.";
@@ -980,61 +962,20 @@
   }
 
   // ---------- DIPUL ----------
-  // Die DIPUL-Karte lässt sich nicht per Link an eine Position steuern und eine
-  // Web-App darf nicht in fremde Seiten tippen. Daher: Adresse/Koordinaten in die
-  // Zwischenablage legen, Karte öffnen, dort in die Suche einfügen.
-  const addrCache = {};
-  async function fullAddress(lat, lon) {
-    const k = lat.toFixed(4) + "," + lon.toFixed(4);
-    if (k in addrCache) return addrCache[k];
-    try {
-      const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=18&addressdetails=1&accept-language=de&lat=${lat}&lon=${lon}`);
-      const a = (await r.json()).address || {};
-      const street = [a.road || a.pedestrian || a.footway || a.path || a.hamlet, a.house_number].filter(Boolean).join(" ");
-      const town = a.city || a.town || a.village || a.municipality || a.county;
-      const s = [street, [a.postcode, town].filter(Boolean).join(" ")].filter(Boolean).join(", ");
-      return (addrCache[k] = s ? { text: s, exact: !!a.house_number } : null);
-    } catch { return null; }
-  }
-  function prepareDipul() {
-    const p = coordPos; if (!p) return;
-    const ref = last;
-    fullAddress(p.lat, p.lon).then((a) => { if (last === ref) { last.addr = a; } });
+  // Link-Format aus der Adresszeile der DIPUL-Karte: /@Länge,Breite?zoom=…&layers=…
+  // (layers = Ebenen-Auswahl, übernommen aus einer echten Kartenansicht)
+  const DIPUL_LAYERS = "guhefvDdbalHmwrcnztsGABxjiypEoCqk";
+  function dipulUrl(lat, lon) {
+    return `https://maptool-dipul.dfs.de/@${lon.toFixed(8)},${lat.toFixed(8)}` +
+      `?language=de&zoom=15&basemap=grayLabels&layers=${DIPUL_LAYERS}&rotation=0`;
   }
   function copyText(t) {
-    try { if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(t).catch(() => legacyCopy(t)); return; } } catch {}
-    legacyCopy(t);
-  }
-  function legacyCopy(t) {
-    const ta = document.createElement("textarea");
-    ta.value = t; ta.setAttribute("readonly", ""); ta.style.position = "fixed"; ta.style.opacity = "0";
-    document.body.appendChild(ta); ta.select(); ta.setSelectionRange(0, t.length);
-    try { document.execCommand("copy"); } catch {}
-    ta.remove();
+    try { if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(t).catch(() => {}); } } catch {}
   }
   $("dipulBtn").addEventListener("click", () => {
     const p = coordPos; if (!p) return;
-    const a = last && last.addr;
-    const dd = `${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}`;
-    const o = document.createElement("div");
-    o.className = "sheet-bg";
-    o.innerHTML = `<div class="sheet">
-      <div class="sheet-title">Luftraum in DIPUL prüfen</div>
-      <p>Wähle aus, was kopiert werden soll. Die DIPUL-Karte öffnet sich danach – dort oben in die <b>Suche</b> tippen und <b>„Einfügen“</b> wählen.</p>
-      ${a ? `<button class="opt" data-c="${esc(a.text)}"><span>Adresse kopieren &amp; Karte öffnen</span><small>${esc(a.text)}${a.exact ? "" : " · ohne Hausnummer, nur ungefähr"}</small></button>` : ""}
-      <button class="opt" data-c="${dd}"><span>Koordinaten kopieren &amp; Karte öffnen</span><small>${dd}${a ? " · genauer, z. B. auf freiem Feld" : ""}</small></button>
-      <button class="cancel" type="button">Abbrechen</button>
-    </div>`;
-    o.addEventListener("click", (e) => {
-      const b = e.target.closest("button");
-      if (e.target === o || (b && b.classList.contains("cancel"))) { o.remove(); return; }
-      if (b && b.dataset.c) {
-        copyText(b.dataset.c);
-        window.open("https://maptool-dipul.dfs.de/", "_blank", "noopener");
-        o.remove();
-      }
-    });
-    document.body.appendChild(o);
+    copyText(`${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}`); // Reserve, falls die Karte doch nicht springt
+    window.open(dipulUrl(p.lat, p.lon), "_blank", "noopener");
   });
 
   // ---------- Wetterprotokoll als Bild ----------
