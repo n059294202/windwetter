@@ -531,15 +531,19 @@
     const flight = [
       ["Temperatur", `${fmt(c.temperature_2m, 1)} °C`],
       ["Taupunkt", `${fmt(c.dew_point_2m, 1)} °C`],
-      ["Spread (T − Taupunkt)", `${fmt(spread, 1)} K`, spread < 2 ? "Nebel / Beschlag möglich" : null],
+      ["Spread (T − Taupunkt)", `${fmt(spread, 1)} °C`,
+        spread < 1 ? "Nebel sehr wahrscheinlich" : spread < 2 ? "Nebel / Beschlag möglich" : null,
+        spread < 2 ? null : spread < 4 ? "feucht, Nebel eher unwahrscheinlich" : "trocken, unkritisch"],
       ["Luftfeuchte", `${fmt(c.relative_humidity_2m)} %`],
       ["Wolkenbasis (ca.)", `${fmt(Math.round(base / 10) * 10)} m ü. Grund`, base < 150 ? "tief" : null],
       ["", `≈ ${fmt(Math.round((base + f.elevation) / 10) * 10)} m MSL`],
       ["Bewölkung gesamt / tief", `${fmt(c.cloud_cover)} % / ${fmt(c.cloud_cover_low)} %`],
-      ["Sichtweite", visTxt, vis != null && vis < 1500 ? "eingeschränkt" : null],
+      ["Sichtweite (Modell)", visTxt, vis != null && vis < 1500 ? "eingeschränkt" : null,
+        vis != null && vis >= 8000 && (c.relative_humidity_2m >= 90 || c.precipitation > 0 || spread < 2)
+          ? "real vermutlich geringer" : null],
     ];
-    $("flight").innerHTML = flight.map(([k, v, w]) =>
-      `<div class="row"><span>${k}</span><span class="v${w ? " warn" : ""}">${v}${w ? `<br><small>⚠︎ ${w}</small>` : ""}</span></div>`).join("");
+    $("flight").innerHTML = flight.map(([k, v, w, n]) =>
+      `<div class="row"><span>${k}</span><span class="v${w ? " warn" : ""}">${v}${w ? `<br><small>⚠︎ ${w}</small>` : n ? `<br><small>${n}</small>` : ""}</span></div>`).join("");
 
     // Höhe
     const rows = [];
@@ -550,7 +554,12 @@
         : "nicht verfügbar"]);
     }
     rows.push(["Geländehöhe (Karte)", `${fmt(f.elevation)} m ü. NN`]);
-    if (hasAlt) rows.push(["Über Grund (ca.)", `${fmt(gps.altitude - f.elevation)} m`]);
+    if (hasAlt) {
+      const agl = gps.altitude - f.elevation, acc = gps.altitudeAccuracy;
+      rows.push(["Über Grund (ca.)", acc != null && Math.abs(agl) <= acc
+        ? `≈ 0 m (Messung ± ${fmt(acc)} m)`
+        : `${fmt(agl)} m` + (acc != null ? ` (± ${fmt(acc)} m)` : "")]);
+    }
     $("alt").innerHTML = rows.map(([k, v]) => `<div class="row"><span>${k}</span><span class="v">${v}</span></div>`).join("");
     // Bei GPS die echte Geräteposition anzeigen, sonst die gesuchte Adresse
     coordPos = gps ? { lat: gps.latitude, lon: gps.longitude } : { lat: source.lat ?? f.latitude, lon: source.lon ?? f.longitude };
@@ -645,7 +654,7 @@
     dd:   { hint: "Dezimalgrad – z. B. für Google Maps, Apple Karten", fn: (a, o) => `${a.toFixed(5)}, ${o.toFixed(5)}` },
     ddm:  { hint: "Grad, Dezimalminuten – z. B. Luftfahrt, Geocaching", fn: (a, o) => `${ddm(a, "N", "S")} ${ddm(o, "E", "W")}` },
     dms:  { hint: "Grad, Minuten, Sekunden – klassisches Format", fn: (a, o) => `${dms(a, "N", "S")} ${dms(o, "E", "W")}` },
-    utm:  { hint: "UTM (WGS84): Zone, Ostwert, Nordwert in Metern", fn: (a, o) => { const u = utm(a, o); return u ? `${u.zone}${u.band} ${Math.round(u.E)} ${Math.round(u.N)}` : "außerhalb UTM-Bereich"; } },
+    utm:  { hint: "UTM (WGS84): Zone, Ostwert, Nordwert in Metern", fn: (a, o) => { const u = utm(a, o); return u ? `${u.zone}${u.band} ${Math.floor(u.E)} ${Math.floor(u.N)}` : "außerhalb UTM-Bereich"; } },
     mgrs: { hint: "MGRS / UTMREF – z. B. Rettungsdienst, BOS, Militär (1 m)", fn: (a, o) => mgrs(a, o) || "außerhalb MGRS-Bereich" },
   };
   function paintCoord() {
@@ -844,7 +853,7 @@
         ["Böen (geschätzt)", `${fmt(last.windH.w.g, wd)} ${u}`],
         ["Richtung", `aus ${cardinal(last.windH.w.d)} (${fmt(last.windH.w.d)}°)`],
       ]]] : []),
-      ["Flugbedingungen", flight.map(([k, v, w]) => [k, w ? `${v}  ⚠ ${w}` : v])],
+      ["Flugbedingungen", flight.map(([k, v, w, n]) => [k, w ? `${v}  ⚠ ${w}` : n ? `${v} · ${n}` : v])],
       ["Sonne & Weltraumwetter", [...(last.sunRows || []), ...(last.kpRows || [])]],
       ["Wetter", [
         ["Lage", text],
