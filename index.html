@@ -845,14 +845,15 @@
     return { vis, plus, cavok, noClouds, layers };
   }
 
-  async function fetchMetar(lat, lon) {
-    const dLat = (METAR_RADIUS_KM + 5) / 111, dLon = dLat / Math.max(0.2, Math.cos(lat * Math.PI / 180));
-    const bbox = [lat - dLat, lon - dLon, lat + dLat, lon + dLon].map((x) => x.toFixed(3)).join(",");
-    const r = await fetch(`https://aviationweather.gov/api/data/metar?bbox=${bbox}&format=json&hours=2`);
-    if (r.status === 204) return [];
+  // METARs aller deutschen Flughäfen kommen über GitHub (Branch "data", alle 15 Min.
+  // aktualisiert), weil der Flugwetterdienst den direkten Abruf aus dem Browser nicht erlaubt.
+  const METAR_RELAY = "https://raw.githubusercontent.com/n059294202/windwetter/data/metar.json";
+  async function fetchMetar() {
+    const r = await fetch(METAR_RELAY + "?t=" + Math.floor(Date.now() / 300000), { cache: "no-store" });
     if (!r.ok) throw new Error("HTTP " + r.status);
-    const txt = await r.text();
-    return txt.trim() ? JSON.parse(txt) : [];
+    const j = await r.json();
+    if (!j || !Array.isArray(j.metars)) throw new Error("Format");
+    return j.metars;
   }
 
   // Liefert {status:"loading"|"none"|"error"|"ok", ...}
@@ -867,7 +868,7 @@
     let result = metarState(f);
     if (result.status === "loading") {
       try {
-        const list = await fetchMetar(f.latitude, f.longitude);
+        const list = await fetchMetar();
         const now = Date.now() / 1000, best = {};
         for (const m of list) {
           if (!m || !m.icaoId || !m.rawOb || m.lat == null || m.lon == null) continue;

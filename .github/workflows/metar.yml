@@ -1,0 +1,56 @@
+# Holt alle 15 Minuten die aktuellen METAR-Meldungen (Flughafenwetter) aller
+# deutschen Flughäfen (Kennung ED.. zivil, ET.. militärisch) und legt sie als
+# metar.json auf den Branch "data". Die App lädt die Datei von
+# raw.githubusercontent.com (dort ist der Abruf aus dem Browser erlaubt).
+name: METAR-Daten
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [".github/workflows/metar.yml"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: metar
+  cancel-in-progress: true
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: METARs laden (Deutschland)
+        run: |
+          set -e
+          curl -fsS --retry 3 --retry-delay 5 -A "WindWetter-METAR-Relay" \
+            "https://aviationweather.gov/api/data/metar?bbox=47,5.5,55.2,15.2&format=json&hours=2" -o raw.json
+          python3 - <<'PY'
+          import json, time
+          data = json.load(open("raw.json"))
+          keep = ["icaoId", "name", "lat", "lon", "elev", "obsTime", "reportTime", "rawOb", "visib", "clouds"]
+          latest = {}
+          for m in data:
+              k = m.get("icaoId") or ""
+              if not k.startswith(("ED", "ET")) or not m.get("rawOb"):
+                  continue
+              if k not in latest or (m.get("obsTime") or 0) > (latest[k].get("obsTime") or 0):
+                  latest[k] = m
+          out = {"generated": int(time.time()), "metars": [{k: m.get(k) for k in keep} for m in latest.values()]}
+          json.dump(out, open("metar.json", "w"), separators=(",", ":"))
+          print(len(latest), "deutsche Stationen:", " ".join(sorted(latest)))
+          PY
+
+      - name: Auf Branch "data" veröffentlichen
+        run: |
+          mkdir pub && mv metar.json pub/ && cd pub
+          git init -q -b data
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add metar.json
+          git commit -qm "METAR $(date -u +%Y-%m-%dT%H:%MZ)"
+          git push -qf "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" data
