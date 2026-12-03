@@ -220,6 +220,8 @@
   .subdet .chev { width: 13px; height: 13px; fill: var(--muted); transition: transform .25s; }
   .subdet[open] .chev { transform: rotate(90deg); }
 
+  .mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; word-break: break-word; }
+
   .msg { padding: 14px 16px; }
   .msg.error { color: var(--error); }
   .empty { text-align: center; color: var(--muted); padding: 60px 20px; }
@@ -314,7 +316,8 @@
 
     <div class="section-title">Flugbedingungen</div>
     <div class="card" id="flight"></div>
-    <div class="footnote">Wolkenuntergrenze geschätzt aus Temperatur und Taupunkt (Spread × 125 m). Gilt für Quellwolken, nicht für Hochnebel oder Schichtbewölkung.</div>
+    <div class="footnote mono" id="metarRaw" hidden></div>
+    <div class="footnote" id="flightNote"></div>
 
     <div class="section-title">Höhe &amp; Position</div>
     <div class="card">
@@ -523,27 +526,9 @@
     $("dir").textContent = `aus ${cardinal(c.wind_direction_10m)} (${fmt(c.wind_direction_10m)}°)`;
     $("arrow").style.transform = `rotate(${c.wind_direction_10m}deg)`;
 
-    // Flugbedingungen
-    const spread = c.temperature_2m - c.dew_point_2m;
-    const base = Math.max(0, spread * 125);
-    const vis = c.visibility;
-    const visTxt = vis == null ? "–" : vis >= 1000 ? `${fmt(vis / 1000, vis < 10000 ? 1 : 0)} km` : `${fmt(vis)} m`;
-    const flight = [
-      ["Temperatur", `${fmt(c.temperature_2m, 1)} °C`],
-      ["Taupunkt", `${fmt(c.dew_point_2m, 1)} °C`],
-      ["Spread (T − Taupunkt)", `${fmt(spread, 1)} °C`,
-        spread < 1 ? "Nebel sehr wahrscheinlich" : spread < 2 ? "Nebel / Beschlag möglich" : null,
-        spread < 2 ? null : spread < 4 ? "feucht, Nebel eher unwahrscheinlich" : "trocken, unkritisch"],
-      ["Luftfeuchte", `${fmt(c.relative_humidity_2m)} %`],
-      ["Wolkenbasis (ca.)", `${fmt(Math.round(base / 10) * 10)} m ü. Grund`, base < 150 ? "tief" : null],
-      ["", `≈ ${fmt(Math.round((base + f.elevation) / 10) * 10)} m MSL`],
-      ["Bewölkung gesamt / tief", `${fmt(c.cloud_cover)} % / ${fmt(c.cloud_cover_low)} %`],
-      ["Sichtweite (Modell)", visTxt, vis != null && vis < 1500 ? "eingeschränkt" : null,
-        vis != null && vis >= 8000 && (c.relative_humidity_2m >= 90 || c.precipitation > 0 || spread < 2)
-          ? "real vermutlich geringer" : null],
-    ];
-    $("flight").innerHTML = flight.map(([k, v, w, n]) =>
-      `<div class="row"><span>${k}</span><span class="v${w ? " warn" : ""}">${v}${w ? `<br><small>⚠︎ ${w}</small>` : n ? `<br><small>${n}</small>` : ""}</span></div>`).join("");
+    // Flugbedingungen (erst Modell, METAR wird nachgeladen)
+    const flight = flightRows(f, metarState(f));
+    drawFlight(flight, metarState(f));
 
     // Höhe
     const rows = [];
@@ -564,7 +549,8 @@
     // Bei GPS die echte Geräteposition anzeigen, sonst die gesuchte Adresse
     coordPos = gps ? { lat: gps.latitude, lon: gps.longitude } : { lat: source.lat ?? f.latitude, lon: source.lon ?? f.longitude };
     paintCoord();
-    last = { f, placeName, flight, alt: rows, text, gps, coord: { ...coordPos } };
+    last = { f, placeName, flight, alt: rows, text, gps, coord: { ...coordPos }, metar: null };
+    refreshMetar(f);
     paintHeight();
     paintSun();
     $("altNote").textContent = gps
@@ -814,6 +800,166 @@
     });
   }
 
+  // ---------- Flugbedingungen + METAR ----------
+  const METAR_RADIUS_KM = 30;      // Flughafen nur nutzen, wenn näher als das
+  const METAR_MAX_AGE_MIN = 90;    // ältere Meldungen ignorieren
+  const METAR_MAX_ELEV_DIFF = 300; // m Höhenunterschied Flughafen ↔ Ort (Berge)
+  const COVER_DE = { FEW: "vereinzelt", SCT: "aufgelockert", BKN: "durchbrochen", OVC: "bedeckt", VV: "Vertikalsicht" };
+  let metarCache = {}; // key → { t, result }
+
+  function distKm(a1, o1, a2, o2) {
+    const r = Math.PI / 180, dA = (a2 - a1) * r, dO = (o2 - o1) * r;
+    const h = Math.sin(dA / 2) ** 2 + Math.cos(a1 * r) * Math.cos(a2 * r) * Math.sin(dO / 2) ** 2;
+    return 12742 * Math.asin(Math.sqrt(h));
+  }
+
+  // METAR-Rohtext auswerten: Sicht (m) und Wolkenschichten (ft über Flughafen)
+  function parseMetar(raw, json) {
+    const body = (" " + raw + " ").split(/ (?:TEMPO|BECMG|RMK|NOSIG|PROB\d\d)(?= )/)[0];
+    const tok = body.trim().split(/\s+/);
+    let vis = null, plus = false, cavok = false, noClouds = false;
+    if (tok.includes("CAVOK")) { cavok = true; vis = 10000; plus = true; }
+    if (vis == null) {
+      const t = tok.slice(2).find((x) => /^\d{4}(NDV)?$/.test(x));
+      if (t) { vis = +t.slice(0, 4); if (vis === 9999) { vis = 10000; plus = true; } }
+    }
+    if (vis == null) {
+      const m = body.match(/ (P)?(?:(\d+) )?(\d+\/\d+|\d+)SM /);
+      if (m) {
+        const frac = m[3].includes("/") ? m[3].split("/").reduce((a, b) => a / b) : +m[3];
+        vis = ((m[2] ? +m[2] : 0) + frac) * 1609; plus = !!m[1] || vis >= 16000;
+      }
+    }
+    if (vis == null && json && json.visib != null) {
+      const v = String(json.visib); vis = parseFloat(v) * 1609; plus = v.includes("+");
+    }
+    const layers = [];
+    for (const x of tok) {
+      const m = x.match(/^(FEW|SCT|BKN|OVC|VV)(\d{3})/);
+      if (m) layers.push({ cover: m[1], ft: +m[2] * 100 });
+    }
+    if (!layers.length && json && Array.isArray(json.clouds)) {
+      for (const c of json.clouds) if (COVER_DE[c.cover] && c.base != null) layers.push({ cover: c.cover, ft: +c.base });
+    }
+    if (tok.some((x) => /^(NSC|NCD|SKC|CLR)$/.test(x))) noClouds = true;
+    return { vis, plus, cavok, noClouds, layers };
+  }
+
+  async function fetchMetar(lat, lon) {
+    const dLat = (METAR_RADIUS_KM + 5) / 111, dLon = dLat / Math.max(0.2, Math.cos(lat * Math.PI / 180));
+    const bbox = [lat - dLat, lon - dLon, lat + dLat, lon + dLon].map((x) => x.toFixed(3)).join(",");
+    const r = await fetch(`https://aviationweather.gov/api/data/metar?bbox=${bbox}&format=json&hours=2`);
+    if (r.status === 204) return [];
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const txt = await r.text();
+    return txt.trim() ? JSON.parse(txt) : [];
+  }
+
+  // Liefert {status:"loading"|"none"|"error"|"ok", ...}
+  function metarState(f) {
+    const key = f.latitude.toFixed(2) + "," + f.longitude.toFixed(2);
+    const c = metarCache[key];
+    return c && Date.now() - c.t < 10 * 60 * 1000 ? c.result : { status: "loading" };
+  }
+
+  async function refreshMetar(f) {
+    const key = f.latitude.toFixed(2) + "," + f.longitude.toFixed(2);
+    let result = metarState(f);
+    if (result.status === "loading") {
+      try {
+        const list = await fetchMetar(f.latitude, f.longitude);
+        const now = Date.now() / 1000, best = {};
+        for (const m of list) {
+          if (!m || !m.icaoId || !m.rawOb || m.lat == null || m.lon == null) continue;
+          const t = typeof m.obsTime === "number" ? m.obsTime : Date.parse(m.reportTime || "") / 1000;
+          if (isFinite(t) && now - t > METAR_MAX_AGE_MIN * 60) continue;
+          if (!best[m.icaoId] || (t || 0) > (best[m.icaoId].t || 0)) best[m.icaoId] = { ...m, t };
+        }
+        const cand = Object.values(best)
+          .map((m) => ({ ...m, km: distKm(f.latitude, f.longitude, +m.lat, +m.lon) }))
+          .filter((m) => m.km <= METAR_RADIUS_KM && (m.elev == null || Math.abs(m.elev - f.elevation) <= METAR_MAX_ELEV_DIFF))
+          .sort((a, b) => a.km - b.km);
+        result = cand.length ? { status: "ok", m: cand[0], p: parseMetar(cand[0].rawOb, cand[0]) } : { status: "none" };
+      } catch (e) {
+        result = { status: "error", msg: e.message };
+      }
+      metarCache[key] = { t: Date.now(), result };
+    }
+    if (!last || last.f !== f) return;
+    last.metar = result;
+    last.flight = flightRows(f, result);
+    drawFlight(last.flight, result);
+  }
+
+  function flightRows(f, ms) {
+    const c = f.current;
+    const spread = c.temperature_2m - c.dew_point_2m;
+    const rows = [
+      ["Temperatur", `${fmt(c.temperature_2m, 1)} °C`],
+      ["Taupunkt", `${fmt(c.dew_point_2m, 1)} °C`],
+      ["Spread (T − Taupunkt)", `${fmt(spread, 1)} °C`,
+        spread < 1 ? "Nebel sehr wahrscheinlich" : spread < 2 ? "Nebel / Beschlag möglich" : null,
+        spread < 2 ? null : spread < 4 ? "feucht, Nebel eher unwahrscheinlich" : "trocken, unkritisch"],
+      ["Luftfeuchte", `${fmt(c.relative_humidity_2m)} %`],
+    ];
+    const r10 = (x) => Math.round(x / 10) * 10;
+    if (ms && ms.status === "ok") {
+      // ---- Gemessen am Flughafen ----
+      const m = ms.m, p = ms.p;
+      const apElev = m.elev != null ? +m.elev : f.elevation;
+      const agl = (ft) => r10(apElev + ft * 0.3048 - f.elevation);
+      const ceil = p.layers.find((l) => l.cover === "BKN" || l.cover === "OVC" || l.cover === "VV");
+      const low = p.layers[0];
+      if (p.cavok) {
+        rows.push(["Wolken (gemessen)", "keine unter ca. 1.500 m", null, "CAVOK"]);
+      } else if (ceil) {
+        const a = agl(ceil.ft);
+        rows.push(["Wolkenuntergrenze (gemessen)", `${fmt(Math.max(0, a))} m ü. Grund`, a < 150 ? "tief" : null,
+          `${COVER_DE[ceil.cover]} · ${fmt(ceil.ft)} ft am Flughafen`]);
+        rows.push(["", `≈ ${fmt(r10(apElev + ceil.ft * 0.3048))} m MSL`]);
+        if (low && low !== ceil) rows.push(["Tiefste Wolken", `${COVER_DE[low.cover]} ab ${fmt(Math.max(0, agl(low.ft)))} m`]);
+      } else if (low) {
+        rows.push(["Wolkenuntergrenze (gemessen)", "keine geschlossene Decke", null,
+          `${COVER_DE[low.cover]} ab ca. ${fmt(Math.max(0, agl(low.ft)))} m ü. Grund`]);
+      } else {
+        rows.push(["Wolken (gemessen)", p.noClouds ? "keine relevanten gemeldet" : "keine Angabe"]);
+      }
+      rows.push(["Bewölkung gesamt / tief", `${fmt(c.cloud_cover)} % / ${fmt(c.cloud_cover_low)} %`, null, "Modell"]);
+      const v = p.vis;
+      rows.push(["Sichtweite (gemessen)", v == null ? "keine Angabe" : p.plus ? `≥ ${fmt(v / 1000)} km`
+        : v >= 1000 ? `${fmt(v / 1000, v < 10000 ? 1 : 0)} km` : `${fmt(v)} m`, v != null && v < 1500 ? "eingeschränkt" : null]);
+      const hm = new Intl.DateTimeFormat("de-DE", { hour: "2-digit", minute: "2-digit", timeZone: f.timezone });
+      rows.push(["Quelle Wolken / Sicht", `${m.icaoId} · ${fmt(m.km, m.km < 10 ? 1 : 0)} km`, null,
+        `${m.name ? m.name.split(",")[0] + " · " : ""}gemessen ${m.t ? hm.format(new Date(m.t * 1000)) + " Uhr" : ""}`]);
+      return rows;
+    }
+    // ---- Modell / Schätzung ----
+    const base = Math.max(0, spread * 125);
+    const vis = c.visibility;
+    rows.push(["Wolkenbasis (geschätzt)", `${fmt(r10(base))} m ü. Grund`, base < 150 ? "tief" : null]);
+    rows.push(["", `≈ ${fmt(r10(base + f.elevation))} m MSL`]);
+    rows.push(["Bewölkung gesamt / tief", `${fmt(c.cloud_cover)} % / ${fmt(c.cloud_cover_low)} %`]);
+    rows.push(["Sichtweite (Modell)", vis == null ? "–" : vis >= 1000 ? `${fmt(vis / 1000, vis < 10000 ? 1 : 0)} km` : `${fmt(vis)} m`,
+      vis != null && vis < 1500 ? "eingeschränkt" : null,
+      vis != null && vis >= 8000 && (c.relative_humidity_2m >= 90 || c.precipitation > 0 || spread < 2) ? "real vermutlich geringer" : null]);
+    const st = !ms || ms.status === "loading" ? "Flughafen-Wetter wird geladen …"
+      : ms.status === "none" ? `Modell · kein Flughafen < ${METAR_RADIUS_KM} km`
+      : "Modell · Flughafen-Wetter nicht abrufbar";
+    rows.push(["Quelle Wolken / Sicht", st]);
+    return rows;
+  }
+
+  function drawFlight(rows, ms) {
+    $("flight").innerHTML = rows.map(([k, v, w, n]) =>
+      `<div class="row"><span>${k}</span><span class="v${w ? " warn" : ""}">${v}${w ? `<br><small>⚠︎ ${w}</small>` : n ? `<br><small>${n}</small>` : ""}</span></div>`).join("");
+    const ok = ms && ms.status === "ok";
+    $("metarRaw").hidden = !ok;
+    $("metarRaw").textContent = ok ? "METAR " + ms.m.rawOb.replace(/^(METAR|SPECI) /, "") : "";
+    $("flightNote").textContent = ok
+      ? `Wolken und Sicht gemessen am Flughafen ${ms.m.icaoId} (METAR). Wolkenhöhe auf deinen Standort umgerechnet. Ohne Flughafen im Umkreis von ${METAR_RADIUS_KM} km werden Modellwerte gezeigt.`
+      : "Wolkenbasis geschätzt aus Temperatur und Taupunkt (Spread × 125 m). Gilt für Quellwolken, nicht für Hochnebel oder Schichtbewölkung.";
+  }
+
   // ---------- DIPUL ----------
   $("dipulBtn").addEventListener("click", () => {
     const p = coordPos; if (!p) return;
@@ -823,6 +969,14 @@
   });
 
   // ---------- Wetterprotokoll als Bild ----------
+  function metarReportRows(raw) {
+    const out = [], words = raw.split(" ");
+    let line = "";
+    for (const w of words) { if ((line + " " + w).trim().length > 44) { out.push(line.trim()); line = ""; } line += " " + w; }
+    if (line.trim()) out.push(line.trim());
+    return out.map((l) => ["", l]);
+  }
+
   function buildReport() {
     const { f, placeName, flight, alt, text, coord } = last;
     const c = f.current, u = UNIT_LABEL[unit], wd = unit === "ms" ? 1 : 0, tz = f.timezone;
@@ -853,7 +1007,8 @@
         ["Böen (geschätzt)", `${fmt(last.windH.w.g, wd)} ${u}`],
         ["Richtung", `aus ${cardinal(last.windH.w.d)} (${fmt(last.windH.w.d)}°)`],
       ]]] : []),
-      ["Flugbedingungen", flight.map(([k, v, w, n]) => [k, w ? `${v}  ⚠ ${w}` : n ? `${v} · ${n}` : v])],
+      ["Flugbedingungen", flight.flatMap(([k, v, w, n]) => w || n ? [[k, v], ["", w ? `⚠ ${w}` : n]] : [[k, v]])],
+      ...(last.metar && last.metar.status === "ok" ? [["Flughafen-Wetter (METAR)", metarReportRows(last.metar.m.rawOb.replace(/^(METAR|SPECI) /, ""))]] : []),
       ["Sonne & Weltraumwetter", [...(last.sunRows || []), ...(last.kpRows || [])]],
       ["Wetter", [
         ["Lage", text],
@@ -883,9 +1038,9 @@
     const row = (k, v, shade) => {
       if (shade) { g.fillStyle = "#ffffff"; g.fillRect(P - 16, y, W - 2 * P + 32, RH); }
       g.fillStyle = "#3c3c43"; g.font = `400 28px ${F}`; g.textAlign = "left";
-      g.fillText(fit(k, 400), P, y + 36);
+      g.fillText(fit(k, 470), P, y + 36);
       g.fillStyle = "#000"; g.font = `600 28px ${F}`; g.textAlign = "right";
-      g.fillText(fit(v, W - 2 * P - 420), W - P, y + 36);
+      g.fillText(fit(v, W - 2 * P - (k ? 490 : 60)), W - P, y + 36);
       g.textAlign = "left"; y += RH;
     };
     const head = (title) => {
@@ -913,7 +1068,7 @@
 
     g.fillStyle = "#6e6e73"; g.font = `400 22px ${F}`;
     g.fillText("Wetterdaten: Open-Meteo.com (CC BY 4.0) · Modellwerte, keine amtliche Flugwetterberatung", P, Hh - 70);
-    g.fillText("Wolkenuntergrenze geschätzt (Spread × 125 m) · WindWetter", P, Hh - 38);
+    g.fillText(last.metar && last.metar.status === "ok" ? `Wolken & Sicht gemessen: METAR ${last.metar.m.icaoId} · WindWetter` : "Wolkenbasis geschätzt (Spread × 125 m) · WindWetter", P, Hh - 38);
     return { canvas: cv, now };
   }
 
@@ -992,7 +1147,7 @@
   paintUnits();
   paintCoord();
   paintHeight();
-  window.__ww = { windAt, sunTimes }; // für Tests
+  window.__ww = { windAt, sunTimes, parseMetar }; // für Tests
   load();
 
   if ("serviceWorker" in navigator) {
