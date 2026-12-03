@@ -1,6 +1,6 @@
 // Speichert die App-Dateien, damit sie schnell startet.
 // Immer zuerst aus dem Netz (damit Updates sofort ankommen), sonst aus dem Speicher.
-const CACHE = "windwetter-v8";
+const CACHE = "windwetter-v9";
 const FILES = ["./", "index.html", "manifest.webmanifest", "icons/apple-touch-icon.png", "icons/icon-192.png"];
 
 self.addEventListener("install", (e) => {
