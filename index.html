@@ -211,6 +211,15 @@
   .mini { font-size: 13px; color: var(--muted); padding: 4px 16px 0; text-transform: uppercase; letter-spacing: .2px; }
   .kpbar { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: 0; }
 
+  .subdet { border-top: 0.5px solid var(--sep); }
+  .subdet > summary {
+    list-style: none; display: flex; justify-content: space-between; align-items: center;
+    padding: 12px 16px; cursor: pointer; color: var(--accent); font-size: 15px;
+  }
+  .subdet > summary::-webkit-details-marker { display: none; }
+  .subdet .chev { width: 13px; height: 13px; fill: var(--muted); transition: transform .25s; }
+  .subdet[open] .chev { transform: rotate(90deg); }
+
   .msg { padding: 14px 16px; }
   .msg.error { color: var(--error); }
   .empty { text-align: center; color: var(--muted); padding: 60px 20px; }
@@ -277,9 +286,6 @@
     <div class="section-title">Wind in Flughöhe</div>
     <div class="card">
       <div class="hsel">
-        <div class="seg" id="hSeg" role="group" aria-label="Flughöhe">
-          <button data-h="30">30 m</button><button data-h="50">50 m</button><button data-h="80">80 m</button><button data-h="100">100 m</button><button data-h="120">120 m</button>
-        </div>
         <label class="hinput"><span>Flughöhe über Grund</span><span><input id="hIn" type="number" inputmode="numeric" min="1" max="500" step="1"> m</span></label>
       </div>
       <div class="hwind">
@@ -290,12 +296,21 @@
           <div class="dir" id="hDir"></div>
         </div>
       </div>
-      <div class="mini">Höhenprofil (Modell)</div>
-      <div id="hProfile"></div>
-      <div class="mini" style="padding-top:12px" id="hNextTitle"></div>
-      <div id="hNext"></div>
+      <details class="subdet" id="hNextBox">
+        <summary><span id="hNextTitle"></span><svg class="chev" viewBox="0 0 24 24"><path d="M8.6 3.4 7.2 4.8 14.4 12l-7.2 7.2 1.4 1.4L17.2 12z"/></svg></summary>
+        <div id="hNext"></div>
+      </details>
     </div>
-    <div class="footnote">Werte zwischen den Modellhöhen 10/80/120/180 m interpoliert. Böen in der Höhe geschätzt (Böenfaktor aus 10 m übernommen).</div>
+    <div class="footnote">Aus Modellwerten (10/80/120/180 m) für deine Höhe berechnet. Böen in der Höhe geschätzt.</div>
+
+    <div class="section-title">Regen · nächste 24 Std.</div>
+    <div class="card">
+      <div id="rainRows"></div>
+      <div class="chart">
+        <div class="bars" id="bars"></div>
+        <div class="axis" id="axis"></div>
+      </div>
+    </div>
 
     <div class="section-title">Flugbedingungen</div>
     <div class="card" id="flight"></div>
@@ -322,16 +337,7 @@
 
     <div class="section-title">Sonne &amp; Weltraumwetter</div>
     <div class="card" id="sun"></div>
-    <div class="footnote">Kp-Index von NOAA SWPC. Ab Kp 5 (Sturm) kann GPS ungenauer werden. Dämmerung = bürgerliche Dämmerung (Sonne 6° unter Horizont).</div>
-
-    <div class="section-title">Regen · nächste 24 Std.</div>
-    <div class="card">
-      <div id="rainRows"></div>
-      <div class="chart">
-        <div class="bars" id="bars"></div>
-        <div class="axis" id="axis"></div>
-      </div>
-    </div>
+    <div class="footnote">Kp-Index von NOAA SWPC. Ab Kp 5 (Sturm) kann GPS ungenauer werden.</div>
 
     <div class="section-title">Stündliche Vorhersage</div>
     <details class="card" id="hoursBox">
@@ -454,7 +460,7 @@
   async function forecast(lat, lon) {
     const p = new URLSearchParams({
       latitude: lat, longitude: lon,
-      current: "temperature_2m,relative_humidity_2m,dew_point_2m,wind_speed_10m,wind_direction_10m,wind_gusts_10m,precipitation,pressure_msl,weather_code,cloud_cover,cloud_cover_low,visibility",
+      current: "temperature_2m,relative_humidity_2m,dew_point_2m,wind_speed_10m,wind_direction_10m,wind_gusts_10m,precipitation,weather_code,cloud_cover,cloud_cover_low,visibility",
       hourly: "precipitation_probability,precipitation,wind_speed_10m,wind_direction_10m,wind_gusts_10m,wind_speed_80m,wind_direction_80m,wind_speed_120m,wind_direction_120m,wind_speed_180m,wind_direction_180m",
       wind_speed_unit: unit, timezone: "auto", timeformat: "unixtime", forecast_days: "3",
     });
@@ -545,7 +551,6 @@
     }
     rows.push(["Geländehöhe (Karte)", `${fmt(f.elevation)} m ü. NN`]);
     if (hasAlt) rows.push(["Über Grund (ca.)", `${fmt(gps.altitude - f.elevation)} m`]);
-    rows.push(["Luftdruck (QNH/MSL)", `${fmt(c.pressure_msl)} hPa`]);
     $("alt").innerHTML = rows.map(([k, v]) => `<div class="row"><span>${k}</span><span class="v">${v}</span></div>`).join("");
     // Bei GPS die echte Geräteposition anzeigen, sonst die gesuchte Adresse
     coordPos = gps ? { lat: gps.latitude, lon: gps.longitude } : { lat: source.lat ?? f.latitude, lon: source.lon ?? f.longitude };
@@ -662,7 +667,7 @@
   });
 
   // ---------- Wind in Flughöhe ----------
-  let flyH = +store.get("flyH") || 120;
+  let flyH = +store.get("flyHeight") || 120;
   function hourIndex(f) {
     const H = f.hourly; let best = 0;
     H.time.forEach((t, i) => { if (Math.abs(t - f.current.time) < Math.abs(H.time[best] - f.current.time)) best = i; });
@@ -692,7 +697,6 @@
     return { v, d, g: Math.max(v, v * gr), clamped: h > lv[lv.length - 1][0] };
   }
   function paintHeight() {
-    document.querySelectorAll("#hSeg button").forEach((b) => b.classList.toggle("on", +b.dataset.h === flyH));
     if (document.activeElement !== $("hIn")) $("hIn").value = flyH;
     if (!last) return;
     const f = last.f, H = f.hourly, i = hourIndex(f), u = UNIT_LABEL[unit], wd = unit === "ms" ? 1 : 0;
@@ -703,27 +707,21 @@
     $("hGust").textContent = `Böen ca. ${fmt(w.g, wd)} ${u}`;
     $("hDir").textContent = `aus ${cardinal(w.d)} (${fmt(w.d)}°)` + (w.clamped ? " · Wert von 180 m" : "");
     $("hArrow").style.transform = `rotate(${w.d}deg)`;
-    const prof = [10, 80, 120, 180].map((z) => {
-      const p = z === 10 ? { v: c.wind_speed_10m, d: c.wind_direction_10m } : windAt(H, i, z, gr);
-      return p ? [`${z} m`, `${fmt(p.v, wd)} ${u} · ${cardinal(p.d)}`] : null;
-    }).filter(Boolean);
-    $("hProfile").innerHTML = prof.map(([k, v]) => `<div class="row"><span>${k}</span><span class="v">${v}</span></div>`).join("");
     const hm = new Intl.DateTimeFormat("de-DE", { hour: "2-digit", minute: "2-digit", timeZone: f.timezone });
     const next = [];
     for (let k = i + 1; k < H.time.length && next.length < 6; k++) {
       const x = windAt(H, k, flyH);
       if (x) next.push([hm.format(new Date(H.time[k] * 1000)), x]);
     }
-    $("hNextTitle").textContent = `Nächste Stunden in ${flyH} m`;
+    $("hNextTitle").textContent = `Nächste 6 Stunden in ${flyH} m`;
     $("hNext").innerHTML = next.map(([t, x]) => `<div class="row"><span>${t}</span><span class="v">${fmt(x.v, wd)} / <span style="color:var(--gust)">${fmt(x.g, wd)}</span> ${u} · ${cardinal(x.d)}</span></div>`).join("");
-    last.windH = { h: flyH, w, prof, next };
+    last.windH = { h: flyH, w, next };
   }
   function setH(h) {
     h = Math.round(+h);
     if (!(h >= 1 && h <= 500)) return;
-    flyH = h; store.set("flyH", h); paintHeight();
+    flyH = h; store.set("flyHeight", h); paintHeight();
   }
-  $("hSeg").addEventListener("click", (e) => { const h = e.target.dataset && e.target.dataset.h; if (h) { $("hIn").blur(); setH(h); $("hIn").value = h; } });
   $("hIn").addEventListener("input", (e) => setH(e.target.value));
   $("hIn").addEventListener("change", () => { $("hIn").value = flyH; });
 
@@ -787,11 +785,7 @@
       if (x === "all") rows.push([a, allTxt]); else if (x === "none") rows.push([a, noneTxt]);
       else { rows.push([a, hm(x[0]) + " Uhr"]); rows.push([b, hm(x[1]) + " Uhr"]); }
     };
-    pair(st.civil, "Dämmerung Beginn", "Dämmerung Ende", "keine Nacht", "keine Dämmerung");
     pair(st.sun, "Sonnenaufgang", "Sonnenuntergang", "Sonne geht nicht unter", "Sonne geht nicht auf");
-    // Reihenfolge: Dämmerung Beginn, Aufgang, Untergang, Dämmerung Ende
-    const order = ["Dämmerung Beginn", "Sonnenaufgang", "Sonnenuntergang", "Dämmerung Ende"];
-    rows.sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0]));
     last.sunRows = rows;
     const draw = (kpRows) => {
       $("sun").innerHTML = [...rows, ...kpRows].map(([k, v]) => `<div class="row"><span>${k}</span><span class="v">${v}</span></div>`).join("");
@@ -849,7 +843,6 @@
         ["Wind", `${fmt(last.windH.w.v, wd)} ${u}`],
         ["Böen (geschätzt)", `${fmt(last.windH.w.g, wd)} ${u}`],
         ["Richtung", `aus ${cardinal(last.windH.w.d)} (${fmt(last.windH.w.d)}°)`],
-        ...last.windH.prof.map(([k, v]) => ["Profil " + k, v]),
       ]]] : []),
       ["Flugbedingungen", flight.map(([k, v, w]) => [k, w ? `${v}  ⚠ ${w}` : v])],
       ["Sonne & Weltraumwetter", [...(last.sunRows || []), ...(last.kpRows || [])]],
