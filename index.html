@@ -176,6 +176,27 @@
   details.card[open] > summary { border-bottom: 0.5px solid var(--sep); }
   details.card .legend { font-size: 13px; color: var(--muted); padding: 8px 16px 0; }
 
+  .action {
+    width: 100%; margin-top: 10px; border: 0; padding: 13px 16px; cursor: pointer;
+    color: var(--accent); font: 500 17px/1.2 inherit; font-family: inherit;
+    display: flex; align-items: center; justify-content: center; gap: 8px;
+  }
+  .action svg { width: 20px; height: 20px; fill: currentColor; }
+  .action:disabled { opacity: .5; }
+  .warn { color: var(--gust) !important; }
+  .overlay {
+    position: fixed; inset: 0; z-index: 10; background: rgba(0,0,0,.85);
+    display: flex; flex-direction: column; align-items: center; gap: 12px;
+    padding: calc(16px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom));
+  }
+  .overlay img { flex: 1; min-height: 0; max-width: 100%; object-fit: contain; border-radius: 8px; }
+  .overlay p { color: #fff; margin: 0; font-size: 15px; text-align: center; }
+  .overlay .btns { display: flex; gap: 10px; }
+  .overlay a, .overlay button {
+    border: 0; border-radius: 10px; padding: 11px 18px; font: 600 16px inherit; font-family: inherit;
+    background: #fff; color: #000; text-decoration: none; cursor: pointer;
+  }
+
   .msg { padding: 14px 16px; }
   .msg.error { color: var(--error); }
   .empty { text-align: center; color: var(--muted); padding: 60px 20px; }
@@ -218,6 +239,10 @@
         <div class="sub" id="stamp"></div>
       </div>
     </div>
+    <button class="card action" id="reportBtn" type="button">
+      <svg viewBox="0 0 24 24"><path d="M9 3 7.2 5H4a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3.2L15 3H9zm3 4.5a5 5 0 1 1 0 10 5 5 0 0 1 0-10zm0 2a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"/></svg>
+      Wetterprotokoll als Bild sichern
+    </button>
 
     <div class="section-title">Wind · 10 m über Grund</div>
     <div class="card wind">
@@ -234,6 +259,10 @@
         <div class="dir" id="dir"></div>
       </div>
     </div>
+
+    <div class="section-title">Flugbedingungen</div>
+    <div class="card" id="flight"></div>
+    <div class="footnote">Wolkenuntergrenze geschätzt aus Temperatur und Taupunkt (Spread × 125 m). Gilt für Quellwolken, nicht für Hochnebel oder Schichtbewölkung.</div>
 
     <div class="section-title">Höhe &amp; Position</div>
     <div class="card">
@@ -284,6 +313,7 @@
   // Aktuelle Quelle: { mode: "gps" } oder { mode: "place", lat, lon, name }
   let source = store.get("source") || { mode: "gps" };
   let gps = null;
+  let last = null; // Daten für das Wetterprotokoll
 
   // Kompass-Striche
   const ticks = $("ticks");
@@ -378,7 +408,7 @@
   async function forecast(lat, lon) {
     const p = new URLSearchParams({
       latitude: lat, longitude: lon,
-      current: "temperature_2m,wind_speed_10m,wind_direction_10m,wind_gusts_10m,precipitation,pressure_msl,weather_code",
+      current: "temperature_2m,relative_humidity_2m,dew_point_2m,wind_speed_10m,wind_direction_10m,wind_gusts_10m,precipitation,pressure_msl,weather_code,cloud_cover,cloud_cover_low,visibility",
       hourly: "precipitation_probability,precipitation,wind_speed_10m,wind_direction_10m,wind_gusts_10m",
       wind_speed_unit: unit, timezone: "auto", timeformat: "unixtime", forecast_days: "3",
     });
@@ -433,12 +463,31 @@
     $("wxIcon").textContent = icon;
     $("place").textContent = placeName;
     $("wxText").textContent = `${text} · ${fmt(c.temperature_2m)} °C`;
-    $("stamp").textContent = "Stand: " + t(c.time) + " Uhr";
+    const dateTime = new Intl.DateTimeFormat("de-DE", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: tz });
+    $("stamp").textContent = "Stand: " + dateTime.format(new Date(c.time * 1000)) + " Uhr";
 
     $("speed").innerHTML = `${fmt(c.wind_speed_10m, wd)}<small>${u}</small>`;
     $("gust").textContent = `Böen ${fmt(c.wind_gusts_10m, wd)} ${u}`;
     $("dir").textContent = `aus ${cardinal(c.wind_direction_10m)} (${fmt(c.wind_direction_10m)}°)`;
     $("arrow").style.transform = `rotate(${c.wind_direction_10m}deg)`;
+
+    // Flugbedingungen
+    const spread = c.temperature_2m - c.dew_point_2m;
+    const base = Math.max(0, spread * 125);
+    const vis = c.visibility;
+    const visTxt = vis == null ? "–" : vis >= 1000 ? `${fmt(vis / 1000, vis < 10000 ? 1 : 0)} km` : `${fmt(vis)} m`;
+    const flight = [
+      ["Temperatur", `${fmt(c.temperature_2m, 1)} °C`],
+      ["Taupunkt", `${fmt(c.dew_point_2m, 1)} °C`],
+      ["Spread (T − Taupunkt)", `${fmt(spread, 1)} K`, spread < 2 ? "Nebel / Beschlag möglich" : null],
+      ["Luftfeuchte", `${fmt(c.relative_humidity_2m)} %`],
+      ["Wolkenbasis (ca.)", `${fmt(Math.round(base / 10) * 10)} m ü. Grund`, base < 150 ? "tief" : null],
+      ["", `≈ ${fmt(Math.round((base + f.elevation) / 10) * 10)} m MSL`],
+      ["Bewölkung gesamt / tief", `${fmt(c.cloud_cover)} % / ${fmt(c.cloud_cover_low)} %`],
+      ["Sichtweite", visTxt, vis != null && vis < 1500 ? "eingeschränkt" : null],
+    ];
+    $("flight").innerHTML = flight.map(([k, v, w]) =>
+      `<div class="row"><span>${k}</span><span class="v${w ? " warn" : ""}">${v}${w ? `<br><small>⚠︎ ${w}</small>` : ""}</span></div>`).join("");
 
     // Höhe
     const rows = [];
@@ -455,6 +504,7 @@
     // Bei GPS die echte Geräteposition anzeigen, sonst die gesuchte Adresse
     coordPos = gps ? { lat: gps.latitude, lon: gps.longitude } : { lat: source.lat ?? f.latitude, lon: source.lon ?? f.longitude };
     paintCoord();
+    last = { f, placeName, flight, alt: rows, text, gps, coord: { ...coordPos } };
     $("altNote").textContent = gps
       ? "GPS-Höhe ist ungenauer als die Position (oft ±5–15 m). Geländehöhe aus einem Höhenmodell (~90 m Raster)."
       : "GPS-Höhe gibt es nur bei „Mein Standort“.";
@@ -561,6 +611,123 @@
     try { await navigator.clipboard.writeText(txt); $("copyBtn").textContent = "Kopiert ✓"; }
     catch { $("copyBtn").textContent = "Bitte markieren"; }
     setTimeout(() => ($("copyBtn").textContent = "Kopieren"), 1600);
+  });
+
+  // ---------- Wetterprotokoll als Bild ----------
+  function buildReport() {
+    const { f, placeName, flight, alt, text, coord } = last;
+    const c = f.current, u = UNIT_LABEL[unit], wd = unit === "ms" ? 1 : 0, tz = f.timezone;
+    const now = new Date();
+    const created = new Intl.DateTimeFormat("de-DE", { weekday: "long", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(now);
+    const dataAt = new Intl.DateTimeFormat("de-DE", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: tz, timeZoneName: "short" }).format(new Date(c.time * 1000));
+    const hm = new Intl.DateTimeFormat("de-DE", { hour: "2-digit", minute: "2-digit", timeZone: tz });
+
+    const H = f.hourly, idx = [];
+    for (let i = 0; i < H.time.length && idx.length < 6; i++) if (H.time[i] > c.time - 3600) idx.push(i);
+
+    const sections = [
+      ["Ort", [
+        ["Bezeichnung", placeName],
+        ["Dezimal", COORD.dd.fn(coord.lat, coord.lon)],
+        ["GMS", COORD.dms.fn(coord.lat, coord.lon)],
+        ["UTM", COORD.utm.fn(coord.lat, coord.lon)],
+        ["MGRS", COORD.mgrs.fn(coord.lat, coord.lon)],
+        ...alt,
+      ]],
+      ["Wind (10 m über Grund)", [
+        ["Mittelwind", `${fmt(c.wind_speed_10m, wd)} ${u}`],
+        ["Böen", `${fmt(c.wind_gusts_10m, wd)} ${u}`],
+        ["Richtung", `aus ${cardinal(c.wind_direction_10m)} (${fmt(c.wind_direction_10m)}°)`],
+      ]],
+      ["Flugbedingungen", flight.map(([k, v, w]) => [k, w ? `${v}  ⚠ ${w}` : v])],
+      ["Wetter", [
+        ["Lage", text],
+        ["Niederschlag aktuell", `${fmt(c.precipitation, 1)} mm`],
+      ]],
+    ];
+
+    const W = 1080, P = 56, RH = 54, SH = 78;
+    const rowsCount = sections.reduce((n, s) => n + s[1].length, 0);
+    const Hh = 250 + sections.length * SH + rowsCount * RH + (SH + 46 + idx.length * RH) + 120;
+    const cv = document.createElement("canvas");
+    cv.width = W; cv.height = Hh;
+    const g = cv.getContext("2d");
+    const F = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    const fit = (str, max) => { str = String(str); if (g.measureText(str).width <= max) return str; while (str.length > 1 && g.measureText(str + "…").width > max) str = str.slice(0, -1); return str + "…"; };
+
+    g.fillStyle = "#f2f2f7"; g.fillRect(0, 0, W, Hh);
+    // Kopf
+    const grad = g.createLinearGradient(0, 0, 0, 220);
+    grad.addColorStop(0, "#1496c8"); grad.addColorStop(1, "#0a468c");
+    g.fillStyle = grad; g.fillRect(0, 0, W, 220);
+    g.fillStyle = "#fff"; g.font = `700 52px ${F}`; g.fillText("Wetterprotokoll", P, 88);
+    g.font = `500 30px ${F}`; g.fillText("Erstellt: " + created, P, 140);
+    g.globalAlpha = 0.85; g.font = `400 26px ${F}`; g.fillText("Datenstand Wetterdienst: " + dataAt, P, 184); g.globalAlpha = 1;
+
+    let y = 250;
+    const row = (k, v, shade) => {
+      if (shade) { g.fillStyle = "#ffffff"; g.fillRect(P - 16, y, W - 2 * P + 32, RH); }
+      g.fillStyle = "#3c3c43"; g.font = `400 28px ${F}`; g.textAlign = "left";
+      g.fillText(fit(k, 400), P, y + 36);
+      g.fillStyle = "#000"; g.font = `600 28px ${F}`; g.textAlign = "right";
+      g.fillText(fit(v, W - 2 * P - 420), W - P, y + 36);
+      g.textAlign = "left"; y += RH;
+    };
+    const head = (title) => {
+      g.fillStyle = "#0a468c"; g.font = `700 30px ${F}`; g.fillText(title.toUpperCase(), P, y + 48);
+      g.fillStyle = "#c6c6c8"; g.fillRect(P, y + 62, W - 2 * P, 2); y += SH;
+    };
+    for (const [title, rows] of sections) { head(title); rows.forEach(([k, v], i) => row(k, v, i % 2 === 0)); }
+
+    // Kurzvorhersage
+    head("Nächste Stunden");
+    g.fillStyle = "#6e6e73"; g.font = `600 24px ${F}`;
+    const cols = [P, P + 150, P + 360, P + 600, W - P];
+    ["Zeit", "Regen", "Wind aus", "Wind / Böen"].forEach((h, i) => { g.textAlign = i === 3 ? "right" : "left"; g.fillText(h, i === 3 ? cols[4] : cols[i], y + 30); });
+    y += 46;
+    idx.forEach((i, n) => {
+      if (n % 2 === 0) { g.fillStyle = "#fff"; g.fillRect(P - 16, y, W - 2 * P + 32, RH); }
+      g.fillStyle = "#000"; g.font = `500 28px ${F}`; g.textAlign = "left";
+      g.fillText(hm.format(new Date(H.time[i] * 1000)), cols[0], y + 36);
+      g.fillText(`${H.precipitation_probability[i] ?? "–"} %  ${fmt(H.precipitation[i] || 0, 1)} mm`, cols[1], y + 36);
+      g.fillText(H.wind_direction_10m[i] != null ? `${cardinal(H.wind_direction_10m[i])} (${fmt(H.wind_direction_10m[i])}°)` : "–", cols[2], y + 36);
+      g.textAlign = "right";
+      g.fillText(`${fmt(H.wind_speed_10m[i], wd)} / ${fmt(H.wind_gusts_10m[i], wd)} ${u}`, cols[4], y + 36);
+      g.textAlign = "left"; y += RH;
+    });
+
+    g.fillStyle = "#6e6e73"; g.font = `400 22px ${F}`;
+    g.fillText("Wetterdaten: Open-Meteo.com (CC BY 4.0) · Modellwerte, keine amtliche Flugwetterberatung", P, Hh - 70);
+    g.fillText("Wolkenuntergrenze geschätzt (Spread × 125 m) · WindWetter", P, Hh - 38);
+    return { canvas: cv, now };
+  }
+
+  function showOverlay(url, name) {
+    const o = document.createElement("div");
+    o.className = "overlay";
+    o.innerHTML = `<p>Bild lange drücken → „In Fotos sichern“</p><img alt="Wetterprotokoll" src="${url}">
+      <div class="btns"><a href="${url}" download="${esc(name)}">Herunterladen</a><button type="button">Schließen</button></div>`;
+    o.querySelector("button").onclick = () => { o.remove(); URL.revokeObjectURL(url); };
+    document.body.appendChild(o);
+  }
+
+  $("reportBtn").addEventListener("click", async () => {
+    if (!last) return;
+    const btn = $("reportBtn"); btn.disabled = true;
+    try {
+      const { canvas, now } = buildReport();
+      const blob = await new Promise((r) => canvas.toBlob(r, "image/png"));
+      const p2 = (n) => String(n).padStart(2, "0");
+      const name = `Wetter_${now.getFullYear()}-${p2(now.getMonth() + 1)}-${p2(now.getDate())}_${p2(now.getHours())}-${p2(now.getMinutes())}.png`;
+      const file = new File([blob], name, { type: "image/png" });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        try { await navigator.share({ files: [file], title: "Wetterprotokoll" }); return; }
+        catch (e) { if (e.name === "AbortError") return; }
+      }
+      showOverlay(URL.createObjectURL(blob), name);
+    } catch (e) {
+      showError("Protokoll konnte nicht erstellt werden.");
+    } finally { btn.disabled = false; }
   });
 
   // ---------- Bedienung ----------
