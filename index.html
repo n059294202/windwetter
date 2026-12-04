@@ -1178,7 +1178,7 @@
 
   // Geländehöhe aus Höhenmodell (Copernicus DEM über Open-Meteo) statt GPS-Höhe
   const demPending = new Set(), demFailedAt = {};
-  // ---- Amtliche Geländehöhe (DGM1, 1-m-Raster) der Länder (NW, BE/BB, SN, HH, HB, NI, HE, BW, SL);
+  // ---- Amtliche Geländehöhe (DGM1, 1-m-Raster) der Länder (NW, BE/BB, SN, HH, HB, NI, BW, SL);
   //      sonst Copernicus (90 m). Höhen in NHN (DHHN2016), entspricht MSL.
   function lzwDecode(input, outLen) {
     const out = new Uint8Array(outLen); let op = 0, bit = 0, width = 9, prev = null, dict;
@@ -1217,7 +1217,8 @@
     const w = t[256][0], h = t[257][0], comp = (t[259] || [1])[0];
     const bits = (t[258] || [0])[0], fmtS = (t[339] || [1])[0], bp = bits / 8;
     const ok = (bits === 32 && fmtS === 3) || (bits === 16 && (fmtS === 1 || fmtS === 2));
-    if (!ok || (t[317] || [1])[0] !== 1 || !t[273]) throw new Error("TIFF-Format");
+    const pred = (t[317] || [1])[0];
+    if (!ok || !t[273] || !(pred === 1 || (pred === 3 && bits === 32) || (pred === 2 && bits === 16))) throw new Error("TIFF-Format");
     const bytes = new Uint8Array(w * h * bp), rps = (t[278] || [h])[0];
     t[273].forEach((off, i) => {
       const rows = Math.min(rps, h - i * rps), len = rows * w * bp, raw = new Uint8Array(buf, off, t[279][i]);
@@ -1225,8 +1226,19 @@
       if (!data) throw new Error("Kompression " + comp);
       bytes.set(data.subarray(0, len), i * rps * w * bp);
     });
-    const at = (Math.floor(h / 2) * w + Math.floor(w / 2)) * bp, bv = new DataView(bytes.buffer);
-    const v = bits === 32 ? bv.getFloat32(at, le) : fmtS === 2 ? bv.getInt16(at, le) : bv.getUint16(at, le);
+    const cy = Math.floor(h / 2), cx = Math.floor(w / 2), rl = w * bp;
+    let v;
+    if (pred === 3) { // Gleitkomma-Prädiktor: Byte-Differenzen aufsummieren, dann Bytes (MSB zuerst) je Pixel zusammensetzen
+      const row = bytes.slice(cy * rl, (cy + 1) * rl);
+      for (let i = 1; i < rl; i++) row[i] = (row[i] + row[i - 1]) & 255;
+      const fb = new DataView(new ArrayBuffer(4));
+      for (let k = 0; k < 4; k++) fb.setUint8(k, row[k * w + cx]);
+      v = fb.getFloat32(0, false);
+    } else {
+      const bv = new DataView(bytes.buffer), rd = (x) => fmtS === 2 ? bv.getInt16(cy * rl + x * 2, le) : bits === 32 ? bv.getFloat32(cy * rl + x * 4, le) : bv.getUint16(cy * rl + x * 2, le);
+      if (pred === 2) { v = 0; for (let x = 0; x <= cx; x++) v = (v + rd(x)) & 0xffff; if (fmtS === 2 && v > 32767) v -= 65536; }
+      else v = rd(cx);
+    }
     if (bits === 16 && fmtS === 1 && v === 0) return null; // NoData
     return v > -1000 && v < 10000 ? v : null;
   }
@@ -1261,8 +1273,6 @@
       fn: (a, o) => gfiHeight("https://geodienste.bremen.de/wms_dgm1", "DGM1_HB", 32, a, o, RE_VALUE) },
     { name: "DGM1 Niedersachsen", box: [51.29, 6.65, 53.9, 11.6],
       fn: (a, o) => wcsHeight("https://opendata.geoservices.lgln.niedersachsen.de/dgm_wcs", "ni_dgm1", 32, a, o) },
-    { name: "DGM1 Hessen", box: [49.39, 7.77, 51.66, 10.24],
-      fn: (a, o) => wcsHeight("https://inspire-hessen.de/raster/dgm1/ows", "he_dgm1", 32, a, o) },
     { name: "DGM1 Baden-Württemberg", box: [47.5, 7.5, 49.8, 10.5],
       fn: (a, o) => wcsHeight("https://owsproxy.lgl-bw.de/owsproxy/wcs/WCS_INSP_BW_Hoehe_Coverage_DGM1", "EL.ElevationGridCoverage", 32, a, o, ["E", "N"]) },
     { name: "DGM1 Saarland", box: [49.1, 6.35, 49.65, 7.41],
