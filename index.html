@@ -1427,8 +1427,7 @@
     else if (act === "delete") { if (confirm(`${bf[i].name} löschen?`)) { bf[i].p = null; saveBf(); paintBf(); } }
     else if (act === "copy") {
       const p = bf[i].p; if (!p) return;
-      const h = p.dem != null ? p.dem : p.alt;
-      const txt = `${bf[i].name}: ${COORD[bfFmt].fn(p.lat, p.lon)}` + (h != null ? ` · ${fmt(h, p.demSrc && p.demSrc.startsWith("DGM1") ? 1 : 0)} m MSL` : "");
+      const txt = COORD[bfFmt].fn(p.lat, p.lon); // nur die Koordinate, z. B. für Google Maps
       try { navigator.clipboard.writeText(txt); b.textContent = "Kopiert ✓"; setTimeout(paintBf, 1400); } catch {}
     } else if (act === "rename" && BF_RENAMABLE[i]) {
       const n = prompt("Neuer Name:", bf[i].name);
