@@ -165,6 +165,17 @@
     word-break: break-word; user-select: all; -webkit-user-select: all;
   }
   .coord-hint { font-size: 13px; color: var(--muted); margin-top: 3px; }
+  .coord.first::before, .coord.nosep::before { display: none; }
+  .coord.nosep { padding-top: 4px; }
+  .coord.nosep .seg { margin-top: 0; }
+  .fmtname { color: var(--muted); font-size: 14px; }
+  #alt .row:first-child::before, #altMore .row:first-child::before {
+    content: ""; position: absolute; top: 0; left: 16px; right: 0; border-top: 0.5px solid var(--sep);
+  }
+  .footnote.in { margin: 4px 16px 12px; }
+  details.fold > summary { font-weight: 400; gap: 10px; }
+  .sumtxt { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 0; }
+  .sumtxt .warn { color: var(--gust); }
 
   details.card > summary {
     list-style: none; display: flex; justify-content: space-between; align-items: center;
@@ -348,42 +359,55 @@
     </div>
     <div class="footnote">Aus Modellwerten (10/80/120/180 m) für deine Höhe berechnet. Böen in der Höhe geschätzt.</div>
 
-    <div class="section-title">Regen · nächste 24 Std.</div>
+    <div class="section-title">Position &amp; Höhe</div>
     <div class="card">
-      <div id="rainRows"></div>
-      <div class="chart">
-        <div class="bars" id="bars"></div>
-        <div class="axis" id="axis"></div>
-      </div>
-    </div>
-
-    <div class="section-title">Flugbedingungen</div>
-    <div class="card" id="flight"></div>
-    <div class="footnote mono" id="metarRaw" hidden></div>
-    <div class="footnote" id="flightNote"></div>
-
-    <div class="section-title">Höhe &amp; Position</div>
-    <div class="card">
-      <div id="alt"></div>
-      <div class="coord">
-        <div class="coord-head"><span>Koordinaten</span><button class="copy" id="copyBtn" type="button">Kopieren</button></div>
-        <div class="seg" id="coordSeg" role="group" aria-label="Koordinatenformat">
-          <button data-f="dd">Dezimal</button><button data-f="ddm">GM</button><button data-f="dms">GMS</button><button data-f="utm">UTM</button><button data-f="mgrs">MGRS</button>
-        </div>
+      <div class="coord first">
+        <div class="coord-head"><span>Koordinaten <span class="fmtname" id="coordFmtName"></span></span><button class="copy" id="copyBtn" type="button">Kopieren</button></div>
         <div class="coord-val" id="coordVal"></div>
-        <div class="coord-hint" id="coordHint"></div>
       </div>
+      <div id="alt"></div>
+      <details class="subdet" id="posBox">
+        <summary><span>Format, Über Grund &amp; Hinweise</span><svg class="chev" viewBox="0 0 24 24"><path d="M8.6 3.4 7.2 4.8 14.4 12l-7.2 7.2 1.4 1.4L17.2 12z"/></svg></summary>
+        <div class="coord nosep">
+          <div class="seg" id="coordSeg" role="group" aria-label="Koordinatenformat">
+            <button data-f="dd">Dezimal</button><button data-f="ddm">GM</button><button data-f="dms">GMS</button><button data-f="utm">UTM</button><button data-f="mgrs">MGRS</button>
+          </div>
+          <div class="coord-hint" id="coordHint"></div>
+        </div>
+        <div id="altMore"></div>
+        <div class="footnote in" id="altNote"></div>
+      </details>
     </div>
-    <div class="footnote" id="altNote"></div>
     <button class="card action" id="dipulBtn" type="button">
       <svg viewBox="0 0 24 24"><path d="M15 4 9 2 3 4v18l6-2 6 2 6-2V2l-6 2zm-1 2.2v13.6l-4-1.3V4.9l4 1.3zM5 5.4l3-1v13.5l-3 1V5.4zm11 13.2V5.1l3-1v13.5l-3 1z"/></svg>
       Luftraum in DIPUL-Karte öffnen
     </button>
     <div class="footnote" id="dipulNote">Öffnet die DIPUL-Karte direkt an dieser Position. Die Koordinaten liegen zusätzlich in der Zwischenablage.</div>
 
+    <div class="section-title">Regen · nächste 24 Std.</div>
+    <details class="card fold" id="rainBox">
+      <summary><span class="sumtxt" id="rainSum"></span><svg class="chev" viewBox="0 0 24 24"><path d="M8.6 3.4 7.2 4.8 14.4 12l-7.2 7.2 1.4 1.4L17.2 12z"/></svg></summary>
+      <div id="rainRows"></div>
+      <div class="chart">
+        <div class="bars" id="bars"></div>
+        <div class="axis" id="axis"></div>
+      </div>
+    </details>
+
+    <div class="section-title">Flugbedingungen</div>
+    <details class="card fold" id="flightBox">
+      <summary><span class="sumtxt" id="flightSum"></span><svg class="chev" viewBox="0 0 24 24"><path d="M8.6 3.4 7.2 4.8 14.4 12l-7.2 7.2 1.4 1.4L17.2 12z"/></svg></summary>
+      <div id="flight"></div>
+      <div class="footnote in mono" id="metarRaw" hidden></div>
+      <div class="footnote in" id="flightNote"></div>
+    </details>
+
     <div class="section-title">Sonne &amp; Weltraumwetter</div>
-    <div class="card" id="sun"></div>
-    <div class="footnote">Kp-Index von NOAA SWPC. Ab Kp 5 (Sturm) kann GPS ungenauer werden.</div>
+    <details class="card fold" id="sunBox">
+      <summary><span class="sumtxt" id="sunSum"></span><svg class="chev" viewBox="0 0 24 24"><path d="M8.6 3.4 7.2 4.8 14.4 12l-7.2 7.2 1.4 1.4L17.2 12z"/></svg></summary>
+      <div id="sun"></div>
+      <div class="footnote in">Kp-Index von NOAA SWPC. Ab Kp 5 (Sturm) kann GPS ungenauer werden.</div>
+    </details>
 
     <div class="section-title">Stündliche Vorhersage</div>
     <details class="card" id="hoursBox">
@@ -594,7 +618,12 @@
         ? `≈ 0 m (Messung ± ${fmt(acc)} m)`
         : `${fmt(agl)} m` + (acc != null ? ` (± ${fmt(acc)} m)` : "")]);
     }
-    $("alt").innerHTML = rows.map(([k, v]) => `<div class="row"><span>${k}</span><span class="v">${v}</span></div>`).join("");
+    const rowHtml = (rs) => rs.map(([k, v]) => `<div class="row"><span>${k}</span><span class="v">${v}</span></div>`).join("");
+    const isMore = (r) => r[0].startsWith("Über Grund");
+    const mainRows = rows.filter((r) => !isMore(r));
+    mainRows.sort((a, b) => (b[0].startsWith("Gelände") ? 1 : 0) - (a[0].startsWith("Gelände") ? 1 : 0));
+    $("alt").innerHTML = rowHtml(mainRows);
+    $("altMore").innerHTML = rowHtml(rows.filter(isMore));
     // Bei GPS die echte Geräteposition anzeigen, sonst die gesuchte Adresse
     coordPos = gps ? { lat: gps.latitude, lon: gps.longitude } : { lat: source.lat ?? f.latitude, lon: source.lon ?? f.longitude };
     paintCoord();
@@ -615,6 +644,8 @@
       ["Summe 24 Std.", `${fmt(total, 1)} mm`],
       ["Max. Wahrscheinlichkeit", `${maxP} %`],
     ].map(([k, v]) => `<div class="row"><span>${k}</span><span class="v">${v}</span></div>`).join("");
+    $("rainSum").innerHTML = total < 0.05 && maxP < 20 && !(c.precipitation > 0) ? "Kein Regen erwartet"
+      : `${c.precipitation > 0 ? `<span class="warn">Regnet jetzt</span> · ` : ""}max. ${maxP} % · ${fmt(total, 1)} mm`;
 
     $("bars").innerHTML =
       `<div class="grid" style="top:0"><span>100 %</span></div><div class="grid" style="top:50%"><span>50 %</span></div>` +
@@ -697,6 +728,7 @@
     if (!coordPos) return;
     $("coordVal").textContent = COORD[coordFmt].fn(coordPos.lat, coordPos.lon);
     $("coordHint").textContent = COORD[coordFmt].hint;
+    $("coordFmtName").textContent = "· " + { dd: "Dezimal", ddm: "GM", dms: "GMS", utm: "UTM", mgrs: "MGRS" }[coordFmt];
   }
   $("coordSeg").addEventListener("click", (e) => {
     const f = e.target.dataset && e.target.dataset.f;
@@ -831,7 +863,9 @@
     };
     pair(st.sun, "Sonnenaufgang", "Sonnenuntergang", "Sonne geht nicht unter", "Sonne geht nicht auf");
     last.sunRows = rows;
-    const draw = (kpRows) => {
+    const draw = (kpRows, kpShort) => {
+      const sr = rows.length === 2 ? `↑ ${rows[0][1].replace(" Uhr", "")} · ↓ ${rows[1][1].replace(" Uhr", "")}` : rows[0][1];
+      $("sunSum").innerHTML = sr + (kpShort ? ` · ${kpShort}` : "");
       $("sun").innerHTML = [...rows, ...kpRows].map(([k, v]) => `<div class="row"><span>${k}</span><span class="v">${v}</span></div>`).join("");
     };
     draw([["Kp-Index", "wird geladen …"]]);
@@ -844,7 +878,8 @@
       const max = Math.max(cur.kp, ...ahead.map((p) => p.kp));
       const [l1, c1] = kpInfo(cur.kp), [l2, c2] = kpInfo(max);
       const dot = (c) => `<span class="kpbar" style="background:${c}"></span>`;
-      draw([["Kp-Index jetzt", `${dot(c1)}${fmt(cur.kp, 1)} · ${l1}`], ["Kp max. 24 Std.", `${dot(c2)}${fmt(max, 1)} · ${l2}`]]);
+      draw([["Kp-Index jetzt", `${dot(c1)}${fmt(cur.kp, 1)} · ${l1}`], ["Kp max. 24 Std.", `${dot(c2)}${fmt(max, 1)} · ${l2}`]],
+        `${dot(c1)}Kp ${fmt(cur.kp, 1)}` + (max >= 5 ? ` <span class="warn">(bis ${fmt(max, 1)})</span>` : ""));
       last.kpRows = [["Kp-Index jetzt", `${fmt(cur.kp, 1)} · ${l1}`], ["Kp max. 24 Std.", `${fmt(max, 1)} · ${l2}`]];
     });
   }
@@ -1000,6 +1035,13 @@
   }
 
   function drawFlight(rows, ms) {
+    const find = (re) => rows.find((r) => re.test(r[0]));
+    const vis = find(/^Sichtweite/), cl = find(/^Wolkenuntergrenze|^Wolkenbasis|^Wolken \(/), sp = find(/^Spread/);
+    const part = (r, lbl) => r ? (r[2] ? `<span class="warn">${lbl} ${r[1]}</span>` : `${lbl} ${r[1]}`) : null;
+    $("flightSum").innerHTML = [part(vis, "Sicht"), part(cl, "Wolken"), !vis && !cl ? part(sp, "Spread") : null].filter(Boolean)
+      .join(" · ").replace(/ ü\. Grund/g, "") || "Details";
+    const extra = rows.filter((r) => r[2] && r !== vis && r !== cl);
+    if (extra.length) $("flightSum").innerHTML += ` · <span class="warn">⚠︎ ${extra[0][2]}${extra.length > 1 ? ` (+${extra.length - 1})` : ""}</span>`;
     $("flight").innerHTML = rows.map(([k, v, w, n]) =>
       `<div class="row"><span>${k}</span><span class="v${w ? " warn" : ""}">${v}${w ? `<br><small>⚠︎ ${w}</small>` : n ? `<br><small>${n}</small>` : ""}</span></div>`).join("");
     const ok = ms && ms.status === "ok";
@@ -1500,6 +1542,10 @@
   const hb = $("hoursBox");
   hb.open = store.get("hoursOpen") === true;
   hb.addEventListener("toggle", () => store.set("hoursOpen", hb.open));
+  ["posBox", "rainBox", "flightBox", "sunBox"].forEach((id) => {
+    const d = $(id); d.open = store.get("open_" + id) === true;
+    d.addEventListener("toggle", () => store.set("open_" + id, d.open));
+  });
 
   paintUnits();
   paintCoord();
