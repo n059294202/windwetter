@@ -646,11 +646,12 @@
     return `${d}°${m.toFixed(3).padStart(6, "0")}'${h}`;
   }
   // WGS84 → UTM (inkl. Sonderzonen Norwegen/Spitzbergen)
-  function utm(lat, lon) {
+  function utm(lat, lon, forceZone) {
     if (lat < -80 || lat > 84) return null;
     let zone = Math.floor((lon + 180) / 6) + 1;
     if (lat >= 56 && lat < 64 && lon >= 3 && lon < 12) zone = 32;
     if (lat >= 72 && lat < 84) zone = lon < 9 ? 31 : lon < 21 ? 33 : lon < 33 ? 35 : 37;
+    if (forceZone) zone = forceZone;
     const band = "CDEFGHJKLMNPQRSTUVWXX"[Math.floor((lat + 80) / 8)];
     const a = 6378137, f = 1 / 298.257223563, k0 = 0.9996;
     const e2 = f * (2 - f), ep2 = e2 / (1 - e2), e4 = e2 * e2, e6 = e4 * e2;
@@ -1171,18 +1172,98 @@
 
   // Geländehöhe aus Höhenmodell (Copernicus DEM über Open-Meteo) statt GPS-Höhe
   const demPending = new Set(), demFailedAt = {};
+  // ---- Amtliche Geländehöhe (DGM1, 1-m-Raster) für NRW, Berlin/Brandenburg, Sachsen;
+  //      sonst Copernicus (90 m). Höhen in NHN (DHHN2016), entspricht MSL.
+  function lzwDecode(input, outLen) {
+    const out = new Uint8Array(outLen); let op = 0, bit = 0, width = 9, prev = null, dict;
+    const reset = () => { dict = []; for (let i = 0; i < 256; i++) dict.push(Uint8Array.of(i)); dict.push(null, null); };
+    reset();
+    const total = input.length * 8;
+    while (bit + width <= total && op < outLen) {
+      let code = 0;
+      for (let k = 0; k < width; k++, bit++) code = (code << 1) | ((input[bit >> 3] >> (7 - (bit & 7))) & 1);
+      if (code === 257) break;
+      if (code === 256) { reset(); width = 9; prev = null; continue; }
+      let entry;
+      if (code < dict.length && dict[code]) entry = dict[code];
+      else if (code === dict.length && prev) { entry = new Uint8Array(prev.length + 1); entry.set(prev); entry[prev.length] = prev[0]; }
+      else throw new Error("LZW");
+      const n = Math.min(entry.length, outLen - op); out.set(entry.subarray(0, n), op); op += n;
+      if (prev) { const ne = new Uint8Array(prev.length + 1); ne.set(prev); ne[prev.length] = entry[0]; dict.push(ne); }
+      prev = entry;
+      if (dict.length + 1 >= (1 << width) && width < 12) width++;
+    }
+    return out;
+  }
+  // Kleines GeoTIFF (float32, Streifen, unkomprimiert oder LZW) lesen → Wert in der Mitte
+  function tiffCenter(buf) {
+    const dv = new DataView(buf), le = dv.getUint16(0) === 0x4949;
+    const u16 = (o) => dv.getUint16(o, le), u32 = (o) => dv.getUint32(o, le);
+    const ifd = u32(4), n = u16(ifd), t = {};
+    for (let i = 0; i < n; i++) {
+      const o = ifd + 2 + i * 12, tag = u16(o), type = u16(o + 2), cnt = u32(o + 4);
+      const sz = type === 3 ? 2 : type === 4 ? 4 : 0;
+      if (!sz) continue;
+      const vo = cnt * sz <= 4 ? o + 8 : u32(o + 8), vals = [];
+      for (let k = 0; k < Math.min(cnt, 4096); k++) vals.push(sz === 2 ? u16(vo + k * 2) : u32(vo + k * 4));
+      t[tag] = vals;
+    }
+    const w = t[256][0], h = t[257][0], comp = (t[259] || [1])[0];
+    if ((t[258] || [0])[0] !== 32 || (t[339] || [1])[0] !== 3 || (t[317] || [1])[0] !== 1 || !t[273]) throw new Error("TIFF-Format");
+    const bytes = new Uint8Array(w * h * 4), rps = (t[278] || [h])[0];
+    t[273].forEach((off, i) => {
+      const rows = Math.min(rps, h - i * rps), len = rows * w * 4, raw = new Uint8Array(buf, off, t[279][i]);
+      const data = comp === 5 ? lzwDecode(raw, len) : comp === 1 ? raw : null;
+      if (!data) throw new Error("Kompression " + comp);
+      bytes.set(data.subarray(0, len), i * rps * w * 4);
+    });
+    const v = new DataView(bytes.buffer).getFloat32((Math.floor(h / 2) * w + Math.floor(w / 2)) * 4, le);
+    return v > -1000 && v < 10000 ? v : null;
+  }
+  async function wcsHeight(base, cov, zone, lat, lon) {
+    const u = utm(lat, lon, zone), d = 1.5;
+    const url = `${base}?SERVICE=WCS&VERSION=2.0.1&REQUEST=GetCoverage&COVERAGEID=${cov}&FORMAT=image/tiff` +
+      `&SUBSET=x(${(u.E - d).toFixed(2)},${(u.E + d).toFixed(2)})&SUBSET=y(${(u.N - d).toFixed(2)},${(u.N + d).toFixed(2)})`;
+    const r = await fetch(url);
+    if (!r.ok || !(r.headers.get("content-type") || "").includes("tiff")) return null;
+    return tiffCenter(await r.arrayBuffer());
+  }
+  async function snHeight(lat, lon) {
+    const u = utm(lat, lon, 33);
+    const url = "https://geodienste.sachsen.de/wms_geosn_hoehe/guest?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetFeatureInfo" +
+      "&LAYERS=gelaendehoehe&QUERY_LAYERS=gelaendehoehe&STYLES=&CRS=EPSG:25833" +
+      `&BBOX=${(u.E - 1).toFixed(2)},${(u.N - 1).toFixed(2)},${(u.E + 1).toFixed(2)},${(u.N + 1).toFixed(2)}&WIDTH=3&HEIGHT=3&I=1&J=1&INFO_FORMAT=text/plain`;
+    const r = await fetch(url);
+    if (!r.ok) return null;
+    const m = (await r.text()).match(/HOEHE[^:]*:\s*(-?\d+(?:[.,]\d+)?)/);
+    return m ? parseFloat(m[1].replace(",", ".")) : null;
+  }
+  const DGM_SOURCES = [
+    { name: "DGM1 NRW", box: [50.3, 5.8, 52.6, 9.5], fn: (a, o) => wcsHeight("https://www.wcs.nrw.de/geobasis/wcs_nw_dgm", "nw_dgm", 32, a, o) },
+    { name: "DGM1 Berlin/Brandenburg", box: [51.3, 11.2, 53.6, 14.8], fn: (a, o) => wcsHeight("https://isk.geobasis-bb.de/ows/dgm_wcs", "bb_dgm", 33, a, o) },
+    { name: "DGM1 Sachsen", box: [50.0, 11.3, 51.95, 15.1], fn: snHeight },
+  ];
+  async function terrainHeight(lat, lon) {
+    for (const s of DGM_SOURCES) {
+      const [a1, o1, a2, o2] = s.box;
+      if (lat < a1 || lat > a2 || lon < o1 || lon > o2) continue;
+      try { const v = await s.fn(lat, lon); if (v != null && isFinite(v)) return { h: v, src: s.name }; } catch {}
+    }
+    const r = await fetch(`https://api.open-meteo.com/v1/elevation?latitude=${lat.toFixed(6)}&longitude=${lon.toFixed(6)}`);
+    const j = r.ok ? await r.json() : null;
+    const h = j && Array.isArray(j.elevation) ? j.elevation[0] : null;
+    return h != null && isFinite(h) ? { h, src: "Copernicus" } : null;
+  }
+  const demInfo = (src) => src && src.startsWith("DGM1") ? "amtl. Geländemodell 1 m, ca. ± 0,3 m" : "Copernicus 90 m, ca. ± 2–5 m (flach)";
+
   function fetchDem(i) {
     const x = bf[i], p = x.p;
-    if (!p || p.dem != null || demPending.has(p.t) || Date.now() - (demFailedAt[p.t] || 0) < 60000) return;
+    if (!p || (p.dem != null && p.demSrc) || demPending.has(p.t) || Date.now() - (demFailedAt[p.t] || 0) < 60000) return;
     demPending.add(p.t);
-    fetch(`https://api.open-meteo.com/v1/elevation?latitude=${p.lat.toFixed(6)}&longitude=${p.lon.toFixed(6)}`)
-      .then((r) => r.ok ? r.json() : null)
-      .then((j) => {
-        const h = j && Array.isArray(j.elevation) ? j.elevation[0] : null;
-        if (h != null && isFinite(h) && bf[i].p && bf[i].p.t === p.t) { bf[i].p.dem = h; saveBf(); }
-      })
+    terrainHeight(p.lat, p.lon)
+      .then((res) => { if (res && bf[i].p && bf[i].p.t === p.t) { bf[i].p.dem = res.h; bf[i].p.demSrc = res.src; saveBf(); } })
       .catch(() => {})
-      .finally(() => { demPending.delete(p.t); if (!(bf[i].p && bf[i].p.dem != null)) demFailedAt[p.t] = Date.now(); paintBf(); });
+      .finally(() => { demPending.delete(p.t); if (!(bf[i].p && bf[i].p.demSrc)) demFailedAt[p.t] = Date.now(); paintBf(); });
   }
 
   function paintBf() {
@@ -1205,10 +1286,10 @@
           <div class="pt-btns"><button type="button" data-act="measure" data-i="${i}"${other ? " disabled" : ""}>Messen (${BF_SECONDS} s)</button></div></div>`;
       }
       const p = x.p;
-      if (p.dem == null) fetchDem(i);
+      if (p.dem == null || !p.demSrc) fetchDem(i);
       const gpsAlt = p.alt != null ? `GPS ${fmt(p.alt)} m` : "";
-      const alt = p.dem != null
-        ? `<b>${fmt(p.dem)} m MSL</b> (Karte)${gpsAlt ? " · " + gpsAlt : ""}`
+      const alt = p.dem != null && p.demSrc
+        ? `<b>${fmt(p.dem, p.demSrc.startsWith("DGM1") ? 1 : 0)} m MSL</b> (${esc(p.demSrc)})${gpsAlt ? " · " + gpsAlt : ""}`
         : demPending.has(p.t) ? `<b>MSL wird geladen …</b>`
         : `<b>${p.alt != null ? fmt(p.alt) + " m MSL" : "MSL nicht verfügbar"}</b>${p.alt != null ? " (GPS, Karte offline)" : ""}`;
       return `<div class="pt"><div class="pt-head">${nameBtn}<span class="pt-time">${dtFmt.format(new Date(p.t))}</span></div>
@@ -1270,7 +1351,7 @@
     else if (act === "copy") {
       const p = bf[i].p; if (!p) return;
       const h = p.dem != null ? p.dem : p.alt;
-      const txt = `${bf[i].name}: ${COORD[bfFmt].fn(p.lat, p.lon)}` + (h != null ? ` · ${fmt(h)} m MSL` : "");
+      const txt = `${bf[i].name}: ${COORD[bfFmt].fn(p.lat, p.lon)}` + (h != null ? ` · ${fmt(h, p.demSrc && p.demSrc.startsWith("DGM1") ? 1 : 0)} m MSL` : "");
       try { navigator.clipboard.writeText(txt); b.textContent = "Kopiert ✓"; setTimeout(paintBf, 1400); } catch {}
     } else if (act === "rename" && BF_RENAMABLE[i]) {
       const n = prompt("Neuer Name:", bf[i].name);
@@ -1294,7 +1375,7 @@
     const pts = bf.filter((x) => x.p);
     const now = new Date();
     const created = new Intl.DateTimeFormat("de-DE", { weekday: "long", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(now);
-    const W = 1080, P = 56, RH = 54, SH = 78, rowsPer = 8;
+    const W = 1080, P = 56, RH = 54, SH = 78, rowsPer = 9;
     const Hh = 230 + pts.length * (SH + rowsPer * RH) + 110;
     const cv = document.createElement("canvas"); cv.width = W; cv.height = Hh;
     const g = cv.getContext("2d");
@@ -1312,7 +1393,8 @@
       g.fillText("gemessen " + dtFmt.format(new Date(p.t)) + " Uhr", W - P, y + 46); g.textAlign = "left";
       g.fillStyle = "#c6c6c8"; g.fillRect(P, y + 62, W - 2 * P, 2); y += SH;
       const rows = [
-        ["Höhe MSL (Karte)", p.dem != null ? `${fmt(p.dem)} m` : "nicht verfügbar", true],
+        ["Höhe MSL", p.dem != null ? `${fmt(p.dem, p.demSrc && p.demSrc.startsWith("DGM1") ? 1 : 0)} m` : "nicht verfügbar", true],
+        ["Höhenquelle", p.demSrc ? `${p.demSrc} · ${demInfo(p.demSrc)}` : "–"],
         ["GPS-Höhe (Vergleich)", p.alt != null ? `${fmt(p.alt)} m` + (p.altAcc != null ? ` ± ${fmt(p.altAcc)} m` : "") : "–"],
         ["Genauigkeit Lage", `± ${fmt(p.acc)} m (${p.n} Messwerte, ${BF_SECONDS} s)`],
         ["Dezimal", COORD.dd.fn(p.lat, p.lon)],
@@ -1329,7 +1411,7 @@
       });
     }
     g.fillStyle = "#6e6e73"; g.font = `400 22px ${F}`;
-    g.fillText("Position: GPS-Mittelwert über " + BF_SECONDS + " s (WGS84) · Höhe: Copernicus-Höhenmodell · WindWetter", P, Hh - 40);
+    g.fillText("Position: GPS-Mittelwert über " + BF_SECONDS + " s (WGS84) · Höhe über NHN (DHHN2016) · WindWetter", P, Hh - 40);
     return { canvas: cv, now };
   }
   $("bfShare").addEventListener("click", async () => {
@@ -1388,7 +1470,7 @@
   paintCoord();
   paintHeight();
   paintBf();
-  window.__ww = { windAt, sunTimes, parseMetar }; // für Tests
+  window.__ww = { windAt, sunTimes, parseMetar, terrainHeight, tiffCenter }; // für Tests
   load();
 
   if ("serviceWorker" in navigator) {
