@@ -587,7 +587,7 @@
         : "nicht verfügbar"]);
     }
     const dgm = f.elevSrc && f.elevSrc.startsWith("DGM1");
-    rows.push([dgm ? `Geländehöhe (${f.elevSrc})` : "Geländehöhe (Karte)", `${fmt(f.elevation, dgm ? 1 : 0)} m ü. NN`]);
+    rows.push([dgm ? "Geländehöhe (DGM1)" : "Geländehöhe (Karte)", `${fmt(f.elevation, dgm ? 1 : 0)} m ü. NN`]);
     if (hasAlt) {
       const agl = gps.altitude - f.elevation, acc = gps.altitudeAccuracy;
       rows.push(["Über Grund (ca.)", acc != null && Math.abs(agl) <= acc
@@ -602,9 +602,8 @@
     refreshMetar(f);
     paintHeight();
     paintSun();
-    $("altNote").textContent = gps
-      ? "GPS-Höhe ist ungenauer als die Position (oft ±5–15 m). Geländehöhe " + (dgm ? "aus dem amtlichen Geländemodell (1-m-Raster)." : "aus einem Höhenmodell (~90 m Raster).")
-      : "GPS-Höhe gibt es nur bei „Mein Standort“.";
+    const demNote = dgm ? `Geländehöhe aus dem amtlichen Geländemodell (${f.elevSrc}, 1-m-Raster).` : "Geländehöhe aus einem Höhenmodell (~90 m Raster).";
+    $("altNote").textContent = (gps ? "GPS-Höhe ist ungenauer als die Position (oft ±5–15 m). " : "GPS-Höhe gibt es nur bei „Mein Standort“. ") + demNote;
 
     // Nächste 24 Stunden
     const H = f.hourly, idx = [];
