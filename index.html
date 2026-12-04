@@ -222,6 +222,31 @@
 
   .mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; word-break: break-word; }
 
+  details.bf { margin: -6px 0 14px; }
+  details.bf > summary { padding: 10px 14px; font-size: 15px; }
+  .bf-sum { display: flex; align-items: center; gap: 8px; }
+  .bf-sum svg { width: 18px; height: 18px; fill: var(--accent); }
+  .bf-count { margin-left: auto; margin-right: 8px; color: var(--muted); font-size: 14px; font-weight: 400; }
+  .bf-body { padding: 10px 14px 12px; }
+  .bf-body .seg { margin: 0 0 6px; }
+  .pt { padding: 10px 0; border-top: 0.5px solid var(--sep); }
+  .pt:first-of-type { border-top: 0; }
+  .pt-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .pt-name { font-weight: 600; border: 0; background: none; color: var(--text); font: 600 16px inherit; font-family: inherit; padding: 0; text-align: left; }
+  .pt-name.edit::after { content: " ✎"; color: var(--muted); font-weight: 400; font-size: 14px; }
+  .pt-time { color: var(--muted); font-size: 13px; }
+  .pt-coord { font: 500 15px/1.35 ui-monospace, "SF Mono", Menlo, monospace; margin: 4px 0 2px; word-break: break-word; }
+  .pt-meta { font-size: 14px; color: var(--muted); }
+  .pt-meta b { color: var(--text); font-size: 16px; }
+  .pt-btns { display: flex; gap: 16px; margin-top: 6px; }
+  .pt-btns button, .bf-actions button {
+    border: 0; background: none; color: var(--accent); font: 500 15px inherit; font-family: inherit; padding: 2px 0; cursor: pointer;
+  }
+  .pt-btns button.del, .bf-actions button.del { color: var(--error); }
+  .pt-btns button:disabled { opacity: .4; }
+  .pt-empty { color: var(--muted); font-size: 14px; }
+  .bf-actions { display: flex; justify-content: space-between; border-top: 0.5px solid var(--sep); padding-top: 10px; margin-top: 2px; }
+
   .msg { padding: 14px 16px; }
   .msg.error { color: var(--error); }
   .empty { text-align: center; color: var(--muted); padding: 60px 20px; }
@@ -251,6 +276,24 @@
       <svg viewBox="0 0 24 24"><path d="M12 4a8 8 0 0 1 7.4 5H17v2h6V5h-2v2.3A10 10 0 1 0 22 12h-2a8 8 0 1 1-8-8z"/></svg>
     </button>
   </form>
+
+  <details class="card bf" id="bfBox">
+    <summary>
+      <span class="bf-sum"><svg viewBox="0 0 24 24"><path d="M3 5h11v3h3.5l3.5 4v5h-2a3 3 0 0 1-6 0H9a3 3 0 0 1-6 0H1V7a2 2 0 0 1 2-2zm13 5v2h3.2l-1.7-2H16zM6 16a1.2 1.2 0 1 0 0 2.4A1.2 1.2 0 0 0 6 16zm10 0a1.2 1.2 0 1 0 0 2.4 1.2 1.2 0 0 0 0-2.4z"/></svg>Basisfahrzeug</span>
+      <span class="bf-count" id="bfCount"></span>
+      <svg class="chev" viewBox="0 0 24 24"><path d="M8.6 3.4 7.2 4.8 14.4 12l-7.2 7.2 1.4 1.4L17.2 12z"/></svg>
+    </summary>
+    <div class="bf-body">
+      <div class="seg" id="bfSeg" role="group" aria-label="Koordinatenformat Punkte">
+        <button data-f="dd">Dezimal</button><button data-f="ddm">GM</button><button data-f="dms">GMS</button><button data-f="utm">UTM</button><button data-f="mgrs">MGRS</button>
+      </div>
+      <div id="bfList"></div>
+      <div class="bf-actions">
+        <button type="button" id="bfShare">Punkte als Bild teilen</button>
+        <button type="button" id="bfClear" class="del">Alle löschen</button>
+      </div>
+    </div>
+  </details>
 
   <div id="error" class="card msg error" hidden></div>
   <div id="empty" class="empty">Standort wird ermittelt …</div>
@@ -1091,23 +1134,189 @@
     document.body.appendChild(o);
   }
 
+  async function shareCanvas(canvas, now, prefix, title) {
+    const blob = await new Promise((r) => canvas.toBlob(r, "image/png"));
+    const p2 = (n) => String(n).padStart(2, "0");
+    const name = `${prefix}_${now.getFullYear()}-${p2(now.getMonth() + 1)}-${p2(now.getDate())}_${p2(now.getHours())}-${p2(now.getMinutes())}.png`;
+    const file = new File([blob], name, { type: "image/png" });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      try { await navigator.share({ files: [file], title }); return; }
+      catch (e) { if (e.name === "AbortError") return; }
+    }
+    showOverlay(URL.createObjectURL(blob), name);
+  }
+
   $("reportBtn").addEventListener("click", async () => {
     if (!last) return;
     const btn = $("reportBtn"); btn.disabled = true;
     try {
       const { canvas, now } = buildReport();
-      const blob = await new Promise((r) => canvas.toBlob(r, "image/png"));
-      const p2 = (n) => String(n).padStart(2, "0");
-      const name = `Wetter_${now.getFullYear()}-${p2(now.getMonth() + 1)}-${p2(now.getDate())}_${p2(now.getHours())}-${p2(now.getMinutes())}.png`;
-      const file = new File([blob], name, { type: "image/png" });
-      if (navigator.canShare && navigator.canShare({ files: [file] })) {
-        try { await navigator.share({ files: [file], title: "Wetterprotokoll" }); return; }
-        catch (e) { if (e.name === "AbortError") return; }
-      }
-      showOverlay(URL.createObjectURL(blob), name);
+      await shareCanvas(canvas, now, "Wetter", "Wetterprotokoll");
     } catch (e) {
       showError("Protokoll konnte nicht erstellt werden.");
     } finally { btn.disabled = false; }
+  });
+
+  // ---------- Basisfahrzeug: bis zu 5 GPS-Punkte (nur lokal gespeichert) ----------
+  const BF_DEFAULT = ["JAM 1", "JAM 2", "JAM 3", "Sonstige 4", "Sonstige 5"];
+  const BF_RENAMABLE = [false, false, false, true, true];
+  const BF_SECONDS = 10;
+  let bf = store.get("bfPoints");
+  if (!Array.isArray(bf) || bf.length !== 5) bf = BF_DEFAULT.map((name) => ({ name, p: null }));
+  let bfFmt = store.get("bfFmt") || "dd";
+  let bfMeasuring = null; // { idx, watch, timer, samples, t0 }
+  const saveBf = () => store.set("bfPoints", bf);
+
+  const dtFmt = new Intl.DateTimeFormat("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+
+  function paintBf() {
+    const n = bf.filter((x) => x.p).length;
+    $("bfCount").textContent = n ? `${n} von 5 Punkten` : "keine Punkte";
+    document.querySelectorAll("#bfSeg button").forEach((b) => b.classList.toggle("on", b.dataset.f === bfFmt));
+    $("bfList").innerHTML = bf.map((x, i) => {
+      const nameBtn = `<button type="button" class="pt-name${BF_RENAMABLE[i] ? " edit" : ""}" data-act="rename" data-i="${i}">${esc(x.name)}</button>`;
+      const busy = bfMeasuring && bfMeasuring.idx === i;
+      const other = bfMeasuring && bfMeasuring.idx !== i;
+      if (busy) {
+        const m = bfMeasuring, sec = Math.min(BF_SECONDS, Math.floor((Date.now() - m.t0) / 1000));
+        const best = m.samples.length ? Math.min(...m.samples.map((s) => s.acc)) : null;
+        return `<div class="pt"><div class="pt-head">${nameBtn}<span class="pt-time">misst … ${sec}/${BF_SECONDS} s</span></div>
+          <div class="pt-meta">${m.samples.length} Messwerte${best != null ? ` · bisher ± ${fmt(best)} m` : " · warte auf GPS …"}</div>
+          <div class="pt-btns"><button type="button" data-act="cancel" data-i="${i}">Abbrechen</button></div></div>`;
+      }
+      if (!x.p) {
+        return `<div class="pt"><div class="pt-head">${nameBtn}<span class="pt-empty">nicht gemessen</span></div>
+          <div class="pt-btns"><button type="button" data-act="measure" data-i="${i}"${other ? " disabled" : ""}>Messen (${BF_SECONDS} s)</button></div></div>`;
+      }
+      const p = x.p;
+      const alt = p.alt != null
+        ? `<b>${fmt(p.alt)} m MSL</b>${p.altAcc != null ? ` ± ${fmt(p.altAcc)} m` : ""}`
+        : `<b>MSL nicht verfügbar</b>`;
+      return `<div class="pt"><div class="pt-head">${nameBtn}<span class="pt-time">${dtFmt.format(new Date(p.t))}</span></div>
+        <div class="pt-coord">${esc(COORD[bfFmt].fn(p.lat, p.lon))}</div>
+        <div class="pt-meta">${alt} · Lage ± ${fmt(p.acc)} m · ${p.n} Messwerte</div>
+        <div class="pt-btns">
+          <button type="button" data-act="copy" data-i="${i}">Kopieren</button>
+          <button type="button" data-act="measure" data-i="${i}"${other ? " disabled" : ""}>Neu messen</button>
+          <button type="button" class="del" data-act="delete" data-i="${i}">Löschen</button>
+        </div></div>`;
+    }).join("");
+  }
+
+  function finishMeasure(cancelled) {
+    const m = bfMeasuring; if (!m) return;
+    navigator.geolocation.clearWatch(m.watch); clearInterval(m.timer);
+    bfMeasuring = null;
+    if (cancelled) return paintBf();
+    if (!m.samples.length) { paintBf(); alert("Keine GPS-Messwerte erhalten. Bitte unter freiem Himmel erneut versuchen."); return; }
+    // Nur die besseren Werte nutzen (bis doppelte beste Genauigkeit), gewichtet nach Genauigkeit
+    const best = Math.min(...m.samples.map((s) => s.acc));
+    const use = m.samples.filter((s) => s.acc <= Math.max(best * 2, best + 3));
+    const wsum = (arr, f, w) => arr.reduce((a, s) => a + f(s) * w(s), 0) / arr.reduce((a, s) => a + w(s), 0);
+    const wH = (s) => 1 / (s.acc * s.acc);
+    const lat = wsum(use, (s) => s.lat, wH), lon = wsum(use, (s) => s.lon, wH);
+    const alts = use.filter((s) => s.alt != null);
+    const wV = (s) => 1 / Math.max(1, s.altAcc || 30) ** 2;
+    const alt = alts.length ? wsum(alts, (s) => s.alt, wV) : null;
+    const median = (a) => { const b = [...a].sort((x, y) => x - y); return b[Math.floor(b.length / 2)]; };
+    const acc = median(use.map((s) => s.acc));
+    const altAcc = alts.some((s) => s.altAcc != null) ? median(alts.filter((s) => s.altAcc != null).map((s) => s.altAcc)) : null;
+    bf[m.idx].p = { lat, lon, alt, acc, altAcc, n: use.length, t: Date.now() };
+    saveBf(); paintBf();
+  }
+
+  function startMeasure(i) {
+    if (bfMeasuring) return;
+    if (!navigator.geolocation) { alert("GPS wird nicht unterstützt."); return; }
+    if (bf[i].p && !confirm(`${bf[i].name} neu messen? Der gespeicherte Punkt wird überschrieben.`)) return;
+    const m = { idx: i, samples: [], t0: Date.now() };
+    bfMeasuring = m;
+    m.watch = navigator.geolocation.watchPosition((pos) => {
+      const c = pos.coords;
+      if (c.accuracy == null || c.accuracy > 100) return; // grobe Werte verwerfen
+      m.samples.push({ lat: c.latitude, lon: c.longitude, acc: c.accuracy, alt: c.altitude, altAcc: c.altitudeAccuracy });
+    }, (e) => {
+      if (e.code === 1) { finishMeasure(true); alert("Standortzugriff nicht erlaubt."); }
+    }, { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });
+    m.timer = setInterval(() => { if (Date.now() - m.t0 >= BF_SECONDS * 1000) finishMeasure(false); else paintBf(); }, 500);
+    paintBf();
+  }
+
+  $("bfList").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-act]"); if (!b) return;
+    const i = +b.dataset.i, act = b.dataset.act;
+    if (act === "measure") startMeasure(i);
+    else if (act === "cancel") finishMeasure(true);
+    else if (act === "delete") { if (confirm(`${bf[i].name} löschen?`)) { bf[i].p = null; saveBf(); paintBf(); } }
+    else if (act === "copy") {
+      const p = bf[i].p; if (!p) return;
+      const txt = `${bf[i].name}: ${COORD[bfFmt].fn(p.lat, p.lon)}` + (p.alt != null ? ` · ${fmt(p.alt)} m MSL` : "");
+      try { navigator.clipboard.writeText(txt); b.textContent = "Kopiert ✓"; setTimeout(paintBf, 1400); } catch {}
+    } else if (act === "rename" && BF_RENAMABLE[i]) {
+      const n = prompt("Neuer Name:", bf[i].name);
+      if (n != null) { bf[i].name = n.trim().slice(0, 24) || BF_DEFAULT[i]; saveBf(); paintBf(); }
+    }
+  });
+  $("bfSeg").addEventListener("click", (e) => {
+    const f = e.target.dataset && e.target.dataset.f; if (!f) return;
+    bfFmt = f; store.set("bfFmt", f); paintBf();
+  });
+  $("bfClear").addEventListener("click", () => {
+    if (!bf.some((x) => x.p)) return;
+    if (!confirm("Alle gespeicherten Punkte löschen?")) return;
+    if (bfMeasuring) finishMeasure(true);
+    bf.forEach((x, i) => { x.p = null; });
+    saveBf(); paintBf();
+  });
+
+  // Bild mit allen gemessenen Punkten (alle Koordinatenformate)
+  function buildBfImage() {
+    const pts = bf.filter((x) => x.p);
+    const now = new Date();
+    const created = new Intl.DateTimeFormat("de-DE", { weekday: "long", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(now);
+    const W = 1080, P = 56, RH = 54, SH = 78, rowsPer = 7;
+    const Hh = 230 + pts.length * (SH + rowsPer * RH) + 110;
+    const cv = document.createElement("canvas"); cv.width = W; cv.height = Hh;
+    const g = cv.getContext("2d");
+    const F = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    g.fillStyle = "#f2f2f7"; g.fillRect(0, 0, W, Hh);
+    const grad = g.createLinearGradient(0, 0, 0, 200); grad.addColorStop(0, "#1496c8"); grad.addColorStop(1, "#0a468c");
+    g.fillStyle = grad; g.fillRect(0, 0, W, 200);
+    g.fillStyle = "#fff"; g.font = `700 52px ${F}`; g.fillText("Basisfahrzeug – Positionen", P, 88);
+    g.font = `500 30px ${F}`; g.fillText("Erstellt: " + created, P, 142);
+    let y = 230;
+    for (const x of pts) {
+      const p = x.p;
+      g.fillStyle = "#0a468c"; g.font = `700 32px ${F}`; g.textAlign = "left"; g.fillText(x.name, P, y + 46);
+      g.fillStyle = "#6e6e73"; g.font = `400 24px ${F}`; g.textAlign = "right";
+      g.fillText("gemessen " + dtFmt.format(new Date(p.t)) + " Uhr", W - P, y + 46); g.textAlign = "left";
+      g.fillStyle = "#c6c6c8"; g.fillRect(P, y + 62, W - 2 * P, 2); y += SH;
+      const rows = [
+        ["Höhe MSL", p.alt != null ? `${fmt(p.alt)} m` + (p.altAcc != null ? ` ± ${fmt(p.altAcc)} m` : "") : "nicht verfügbar", true],
+        ["Genauigkeit Lage", `± ${fmt(p.acc)} m (${p.n} Messwerte, ${BF_SECONDS} s)`],
+        ["Dezimal", COORD.dd.fn(p.lat, p.lon)],
+        ["GM", COORD.ddm.fn(p.lat, p.lon)],
+        ["GMS", COORD.dms.fn(p.lat, p.lon)],
+        ["UTM", COORD.utm.fn(p.lat, p.lon)],
+        ["MGRS", COORD.mgrs.fn(p.lat, p.lon)],
+      ];
+      rows.forEach(([k, v, big], i) => {
+        if (i % 2 === 0) { g.fillStyle = "#fff"; g.fillRect(P - 16, y, W - 2 * P + 32, RH); }
+        g.fillStyle = "#3c3c43"; g.font = `400 28px ${F}`; g.textAlign = "left"; g.fillText(k, P, y + 36);
+        g.fillStyle = "#000"; g.font = `${big ? 800 : 600} ${big ? 32 : 28}px ${F}`; g.textAlign = "right"; g.fillText(v, W - P, y + 37);
+        g.textAlign = "left"; y += RH;
+      });
+    }
+    g.fillStyle = "#6e6e73"; g.font = `400 22px ${F}`;
+    g.fillText("GPS-Mittelwert über " + BF_SECONDS + " s · WGS84 · WindWetter", P, Hh - 40);
+    return { canvas: cv, now };
+  }
+  $("bfShare").addEventListener("click", async () => {
+    if (!bf.some((x) => x.p)) { alert("Noch keine Punkte gemessen."); return; }
+    const btn = $("bfShare"); btn.disabled = true;
+    try { const { canvas, now } = buildBfImage(); await shareCanvas(canvas, now, "Basisfahrzeug", "Basisfahrzeug – Positionen"); }
+    catch { alert("Bild konnte nicht erstellt werden."); }
+    finally { btn.disabled = false; }
   });
 
   // ---------- Bedienung ----------
@@ -1157,6 +1366,7 @@
   paintUnits();
   paintCoord();
   paintHeight();
+  paintBf();
   window.__ww = { windAt, sunTimes, parseMetar }; // für Tests
   load();
 
