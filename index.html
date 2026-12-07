@@ -117,11 +117,6 @@
   .compass .tick { stroke: var(--muted); stroke-width: 1.5; }
   .compass text { fill: var(--muted); font: 700 11px -apple-system, sans-serif; text-anchor: middle; dominant-baseline: central; }
   .compass .arrow { fill: var(--wind); transition: transform 0.6s cubic-bezier(.2,.8,.2,1); transform-origin: 52px 52px; }
-  .compass .rose { transform-origin: 52px 52px; transition: transform 0.6s cubic-bezier(.2,.8,.2,1); }
-  .live .compass .rose, .live .compass .arrow, .live.dirarrow { transition: transform 0.15s linear; }
-  .live .compass .north { fill: var(--gust); }
-  .action.small { font-size: 15px; padding: 10px 16px; }
-  .action.small.on { color: var(--gust); }
   .speed { font-size: 40px; font-weight: 600; letter-spacing: -0.5px; font-variant-numeric: tabular-nums; line-height: 1.1; }
   .speed small { font-size: 18px; font-weight: 500; color: var(--muted); margin-left: 3px; }
   .gust { color: var(--gust); font-weight: 500; margin-top: 2px; }
@@ -332,12 +327,10 @@
     <div class="section-title">Wind · 10 m über Grund</div>
     <div class="card wind">
       <svg class="compass" viewBox="0 0 104 104" aria-hidden="true">
-        <g class="rose" id="rose">
-          <circle class="ring" cx="52" cy="52" r="48"/>
-          <g id="ticks"></g>
-          <text x="52" y="13" class="north">N</text><text x="91" y="52">O</text>
-          <text x="52" y="91">S</text><text x="13" y="52">W</text>
-        </g>
+        <circle class="ring" cx="52" cy="52" r="48"/>
+        <g id="ticks"></g>
+        <text x="52" y="13">N</text><text x="91" y="52">O</text>
+        <text x="52" y="91">S</text><text x="13" y="52">W</text>
         <path class="arrow" id="arrow" d="M52 80 L41 58 L49 60 L49 26 L55 26 L55 60 L63 58 Z"/>
       </svg>
       <div>
@@ -347,11 +340,6 @@
         <div class="wsrc" id="windSrc"></div>
       </div>
     </div>
-    <button class="card action small" id="headBtn" type="button">
-      <svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2a8 8 0 1 1 0 16 8 8 0 0 1 0-16zm3.5 4.5-5 2-2 5 5-2 2-5zM12 11a1 1 0 1 1 0 2 1 1 0 0 1 0-2z"/></svg>
-      <span id="headTxt">Kompass am iPhone ausrichten</span>
-    </button>
-    <div class="footnote" id="headNote">Pfeile zeigen, wohin der Wind weht (Wind „aus SO“ → Pfeil nach NW). Ausgerichtet drehen sie sich mit dem iPhone – so siehst du die echte Richtung im Gelände.</div>
 
     <div class="section-title">Wind in Flughöhe</div>
     <div class="card">
@@ -450,60 +438,6 @@
   let source = store.get("source") || { mode: "gps" };
   let gps = null;
   let last = null; // Daten für das Wetterprotokoll
-
-  // ---- Kompass: optional nach iPhone-Ausrichtung drehen ----
-  let dir10 = null, dirH = null, heading = null, headOn = false, headRaf = 0;
-  const angState = {};
-  // kürzester Weg, damit der Pfeil bei 359° → 1° nicht einmal herumwirbelt
-  function rot(id, deg) {
-    const el = $(id); if (!el) return;
-    const prev = angState[id];
-    let a = deg;
-    if (prev != null) a = prev + ((((deg - prev) % 360) + 540) % 360) - 180;
-    angState[id] = a;
-    el.style.transform = `rotate(${a}deg)`;
-  }
-  function paintArrows() {
-    const h = headOn && heading != null ? heading : 0;
-    rot("rose", -h);
-    if (dir10 != null) rot("arrow", dir10 - h);
-    if (dirH != null) rot("hArrow", dirH - h);
-  }
-  function onOrient(e) {
-    let hd = null;
-    if (typeof e.webkitCompassHeading === "number") hd = e.webkitCompassHeading;           // iOS
-    else if (e.absolute && typeof e.alpha === "number") hd = 360 - e.alpha;                   // Android
-    if (hd == null) return;
-    const so = (screen.orientation && screen.orientation.angle) || window.orientation || 0;
-    heading = (hd + so + 360) % 360;
-    const acc = e.webkitCompassAccuracy;
-    $("headTxt").textContent = acc != null && (acc < 0 || acc > 25)
-      ? "Kompass ungenau – iPhone in einer 8 bewegen" : `Ausgerichtet · ${Math.round(heading)}° · beenden`;
-    if (!headRaf) headRaf = requestAnimationFrame(() => { headRaf = 0; paintArrows(); });
-  }
-  function setHead(on) {
-    headOn = on;
-    document.querySelector(".card.wind").classList.toggle("live", on);
-    $("hArrow").classList.toggle("live", on);
-    $("headBtn").classList.toggle("on", on);
-    const ev = "ondeviceorientationabsolute" in window ? "deviceorientationabsolute" : "deviceorientation";
-    if (on) window.addEventListener(ev, onOrient);
-    else { window.removeEventListener(ev, onOrient); heading = null; $("headTxt").textContent = "Kompass am iPhone ausrichten"; }
-    paintArrows();
-  }
-  $("headBtn").addEventListener("click", async () => {
-    if (headOn) return setHead(false);
-    try {
-      if (typeof DeviceOrientationEvent !== "undefined" && typeof DeviceOrientationEvent.requestPermission === "function") {
-        const r = await DeviceOrientationEvent.requestPermission();
-        if (r !== "granted") { $("headTxt").textContent = "Kein Zugriff auf den Kompass erlaubt"; return; }
-      }
-      setHead(true);
-      $("headTxt").textContent = "Warte auf Kompass …";
-      setTimeout(() => { if (headOn && heading == null) { setHead(false); $("headTxt").textContent = "Kein Kompass verfügbar"; } }, 4000);
-    } catch { $("headTxt").textContent = "Kompass nicht verfügbar"; }
-  });
-  document.addEventListener("visibilitychange", () => { if (document.visibilityState !== "visible" && headOn) setHead(false); });
 
   // Kompass-Striche
   const ticks = $("ticks");
@@ -724,7 +658,7 @@
     $("speed").innerHTML = `${fmt(c.wind_speed_10m, wd)}<small>${u}</small>`;
     $("gust").textContent = `Böen ${fmt(c.wind_gusts_10m, wd)} ${u}`;
     $("dir").textContent = `aus ${cardinal(c.wind_direction_10m)} (${fmt(c.wind_direction_10m)}°)`;
-    dir10 = c.wind_direction_10m; paintArrows();
+    $("arrow").style.transform = `rotate(${c.wind_direction_10m}deg)`;
     const ow = f.obs && f.obs.wind;
     $("windSrc").innerHTML = ow
       ? `Gemessen: DWD ${esc(stName(ow))} · ${fmt(ow.distance / 1000, ow.distance < 10000 ? 1 : 0)} km · ${t(f.obs.t / 1000)} Uhr<br>` +
@@ -915,7 +849,7 @@
     $("hSpeed").innerHTML = `${fmt(w.v, wd)}<small>${u} in ${flyH} m</small>`;
     $("hGust").textContent = `Böen ca. ${fmt(w.g, wd)} ${u}`;
     $("hDir").textContent = `aus ${cardinal(w.d)} (${fmt(w.d)}°)` + (w.clamped ? " · Wert von 180 m" : "");
-    dirH = w.d; paintArrows();
+    $("hArrow").style.transform = `rotate(${w.d}deg)`;
     const hm = new Intl.DateTimeFormat("de-DE", { hour: "2-digit", minute: "2-digit", timeZone: f.timezone });
     const next = [];
     for (let k = i + 1; k < H.time.length && next.length < 6; k++) {
