@@ -116,6 +116,17 @@
   .compass .ring { fill: none; stroke: var(--sep); stroke-width: 2; }
   .compass .tick { stroke: var(--muted); stroke-width: 1.5; }
   .compass text { fill: var(--muted); font: 700 11px -apple-system, sans-serif; text-anchor: middle; dominant-baseline: central; }
+  .wtag { display: inline-block; font-size: 11px; font-weight: 600; letter-spacing: .3px; text-transform: uppercase;
+    padding: 2px 7px; border-radius: 6px; margin-bottom: 4px; }
+  .wtag.obs { background: rgba(52,199,89,.16); color: #1f8a3b; }
+  .wtag.fc { background: rgba(0,122,255,.12); color: var(--accent); }
+  @media (prefers-color-scheme: dark) { .wtag.obs { color: #4cd964; } }
+  .qm { display: inline-flex; align-items: center; justify-content: center; width: 19px; height: 19px; margin-left: 4px;
+    border-radius: 50%; border: 1.2px solid var(--accent); color: var(--accent); background: none;
+    font: 700 12px/1 -apple-system, sans-serif; padding: 0; cursor: pointer; vertical-align: 1px; }
+  .qm.on { background: var(--accent); color: #fff; }
+  .infobox { background: var(--card); border-radius: 12px; margin-top: 8px; padding: 4px 16px; font-size: 14px; line-height: 1.4; }
+  .infobox p { margin: 9px 0; }
   .compass .arrow { fill: var(--wind); transition: transform 0.6s cubic-bezier(.2,.8,.2,1); transform-origin: 52px 52px; }
   .speed { font-size: 40px; font-weight: 600; letter-spacing: -0.5px; font-variant-numeric: tabular-nums; line-height: 1.1; }
   .speed small { font-size: 18px; font-weight: 500; color: var(--muted); margin-left: 3px; }
@@ -334,11 +345,17 @@
         <path class="arrow" id="arrow" d="M52 80 L41 58 L49 60 L49 26 L55 26 L55 60 L63 58 Z"/>
       </svg>
       <div>
+        <div class="wtag" id="windTag"></div>
         <div class="speed" id="speed"></div>
         <div class="gust" id="gust"></div>
         <div class="dir" id="dir"></div>
         <div class="wsrc" id="windSrc"></div>
       </div>
+    </div>
+    <div class="infobox" id="windInfo" hidden>
+      <p><b>Messung</b> – echte Werte vom Windmast der nächsten DWD-Station (Mittel der letzten 10 Minuten, 10 m über Grund). Sie gelten genau an der Station: Je weiter sie entfernt ist und je anders das Gelände (Flughafen frei, du in Stadt/Wald/Tal), desto weniger passen sie zu deinem Ort.</p>
+      <p><b>Vorhersage (Modell ICON)</b> – berechnet vom Wettermodell des DWD (ICON-D2, 2-km-Raster) für deinen Standort und die aktuelle Stunde. Passt zum Ort, ist aber nicht gemessen; Hindernisse und Bebauung kennt das Modell nur grob, Böen sind bei schwachem Wind oft zu hoch.</p>
+      <p><b>Faustregel:</b> Liegen beide nah beieinander, ist die Lage sicher. Weichen sie stark ab, den höheren Wert nehmen. Ohne Station im Umkreis von 25 km zeigt die App nur die Vorhersage.</p>
     </div>
 
     <div class="section-title">Wind in Flughöhe</div>
@@ -359,7 +376,11 @@
         <div id="hNext"></div>
       </details>
     </div>
-    <div class="footnote">Aus Modellwerten (10/80/120/180 m) für deine Höhe berechnet. Böen in der Höhe geschätzt.</div>
+    <div class="footnote">Vorhersage (Modell ICON), für deine Höhe berechnet. <button class="qm" type="button" data-info="hInfo" aria-label="Erklärung">?</button></div>
+    <div class="infobox" id="hInfo" hidden>
+      <p>In Flughöhe misst der DWD nicht – diese Werte sind immer <b>Vorhersage</b> aus dem DWD-Modell ICON für die aktuelle Stunde. Das Modell rechnet in 10, 80, 120 und 180 m; für deine Höhe wird dazwischen umgerechnet (über 180 m gilt der 180-m-Wert).</p>
+      <p>Die Böen in der Höhe sind geschätzt: Böenfaktor am Boden × Wind in der Höhe. Im Zweifel mit Reserve planen.</p>
+    </div>
 
     <div class="section-title">Position &amp; Höhe</div>
     <div class="card">
@@ -386,7 +407,7 @@
     </button>
     <div class="footnote" id="dipulNote">Öffnet die DIPUL-Karte direkt an dieser Position. Die Koordinaten liegen zusätzlich in der Zwischenablage.</div>
 
-    <div class="section-title">Regen · nächste 24 Std.</div>
+    <div class="section-title">Regen · Vorhersage 24 Std.</div>
     <details class="card fold" id="rainBox">
       <summary><span class="sumtxt" id="rainSum"></span><svg class="chev" viewBox="0 0 24 24"><path d="M8.6 3.4 7.2 4.8 14.4 12l-7.2 7.2 1.4 1.4L17.2 12z"/></svg></summary>
       <div id="rainRows"></div>
@@ -411,7 +432,7 @@
       <div class="footnote in">Kp-Index von NOAA SWPC. Ab Kp 5 (Sturm) kann GPS ungenauer werden.</div>
     </details>
 
-    <div class="section-title">Stündliche Vorhersage</div>
+    <div class="section-title">Stündliche Vorhersage · Modell ICON</div>
     <details class="card" id="hoursBox">
       <summary><span>Nächste 24 Stunden</span><svg class="chev" viewBox="0 0 24 24"><path d="M8.6 3.4 7.2 4.8 14.4 12l-7.2 7.2 1.4 1.4L17.2 12z"/></svg></summary>
       <div class="legend">Zeit · Regen · Wind aus · Wind / <span style="color:var(--gust)">Böen</span></div>
@@ -438,6 +459,15 @@
   let source = store.get("source") || { mode: "gps" };
   let gps = null;
   let last = null; // Daten für das Wetterprotokoll
+
+  // Fragezeichen: Erklärung ein-/ausblenden
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest && e.target.closest(".qm");
+    if (!b) return;
+    const box = $(b.dataset.info); if (!box) return;
+    box.hidden = !box.hidden;
+    document.querySelectorAll(`.qm[data-info="${b.dataset.info}"]`).forEach((x) => x.classList.toggle("on", !box.hidden));
+  });
 
   // Kompass-Striche
   const ticks = $("ticks");
@@ -659,11 +689,14 @@
     $("gust").textContent = `Böen ${fmt(c.wind_gusts_10m, wd)} ${u}`;
     $("dir").textContent = `aus ${cardinal(c.wind_direction_10m)} (${fmt(c.wind_direction_10m)}°)`;
     $("arrow").style.transform = `rotate(${c.wind_direction_10m}deg)`;
-    const ow = f.obs && f.obs.wind;
+    const ow = f.obs && f.obs.wind, qm = `<button class="qm" type="button" data-info="windInfo" aria-label="Erklärung">?</button>`;
+    $("windTag").className = "wtag " + (ow ? "obs" : "fc");
+    $("windTag").textContent = ow ? "Messung" : "Vorhersage";
     $("windSrc").innerHTML = ow
-      ? `Gemessen: DWD ${esc(stName(ow))} · ${fmt(ow.distance / 1000, ow.distance < 10000 ? 1 : 0)} km · ${t(f.obs.t / 1000)} Uhr<br>` +
-        `Modell ICON: ${fmt(f.model.wind_speed_10m, wd)} ${u}, Böen ${fmt(f.model.wind_gusts_10m, wd)}`
-      : `${f.icon ? "DWD-Modell ICON" : "Modell"} · keine aktuelle Messung einer DWD-Station < ${OBS_MAX_KM} km`;
+      ? `DWD-Station ${esc(stName(ow))} · ${fmt(ow.distance / 1000, ow.distance < 10000 ? 1 : 0)} km · ${t(f.obs.t / 1000)} Uhr<br>` +
+        `<b>Vorhersage</b> (Modell ICON): ${fmt(f.model.wind_speed_10m, wd)} ${u}, Böen ${fmt(f.model.wind_gusts_10m, wd)} ${qm}`
+      : `${f.icon ? "Modell ICON (DWD)" : "Wettermodell"} · keine Messstation < ${OBS_MAX_KM} km ${qm}`;
+    $("windSrc").querySelector(".qm").classList.toggle("on", !$("windInfo").hidden);
 
     // Flugbedingungen (erst Modell, METAR wird nachgeladen)
     const flight = flightRows(f, metarState(f));
