@@ -121,6 +121,7 @@
   .speed small { font-size: 18px; font-weight: 500; color: var(--muted); margin-left: 3px; }
   .gust { color: var(--gust); font-weight: 500; margin-top: 2px; }
   .dir { color: var(--muted); font-size: 15px; margin-top: 2px; }
+  .wsrc { color: var(--muted); font-size: 12px; margin-top: 6px; line-height: 1.35; }
 
   .chart { padding: 14px 16px 10px; }
   .bars { display: flex; align-items: flex-end; gap: 2px; height: 110px; border-bottom: 0.5px solid var(--sep); position: relative; }
@@ -336,6 +337,7 @@
         <div class="speed" id="speed"></div>
         <div class="gust" id="gust"></div>
         <div class="dir" id="dir"></div>
+        <div class="wsrc" id="windSrc"></div>
       </div>
     </div>
 
@@ -416,7 +418,7 @@
       <div id="hours"></div>
     </details>
 
-    <div class="attrib">Wetterdaten: <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo.com</a> (CC BY 4.0) ·
+    <div class="attrib">Wetterdaten: <a href="https://www.dwd.de/opendata" target="_blank" rel="noopener">Deutscher Wetterdienst</a> (Modell ICON über <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo.com</a>, Messwerte über <a href="https://brightsky.dev" target="_blank" rel="noopener">Bright Sky</a>) ·
       Adressen: <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a></div>
   </div>
 </main>
@@ -533,10 +535,61 @@
       current: "temperature_2m,relative_humidity_2m,dew_point_2m,wind_speed_10m,wind_direction_10m,wind_gusts_10m,precipitation,weather_code,cloud_cover,cloud_cover_low,visibility",
       hourly: "precipitation_probability,precipitation,wind_speed_10m,wind_direction_10m,wind_gusts_10m,wind_speed_80m,wind_direction_80m,wind_speed_120m,wind_direction_120m,wind_speed_180m,wind_direction_180m",
       wind_speed_unit: unit, timezone: "auto", timeformat: "unixtime", forecast_days: "3",
+      // DWD-Modell ICON (ICON-D2 2 km, dahinter ICON-EU); Lücken (z. B. Sicht, Regenwahrscheinlichkeit) aus best_match
+      models: "icon_seamless,best_match",
     });
     const r = await fetch("https://api.open-meteo.com/v1/forecast?" + p);
     if (!r.ok) throw new Error("Wetterdienst antwortet mit Fehler " + r.status + ".");
-    return r.json();
+    const f = await r.json();
+    f.modelFill = mergeModels(f.current, f.current_units) | mergeModels(f.hourly, f.hourly_units);
+    return f;
+  }
+  // Mehrere Modelle kommen mit Suffix (…_icon_seamless / …_best_match). Zusammenführen: DWD ICON zuerst.
+  function mergeModels(o) {
+    if (!o) return false;
+    const P = "_icon_seamless", B = "_best_match"; let filled = false;
+    for (const k of Object.keys(o)) {
+      if (!k.endsWith(P)) continue;
+      const base = k.slice(0, -P.length), a = o[k], b = o[base + B];
+      if (Array.isArray(a)) o[base] = a.map((v, i) => v != null ? v : b ? b[i] : null);
+      else o[base] = a != null ? a : b;
+      if ((a == null || (Array.isArray(a) && a.some((v) => v == null))) && b != null) filled = true;
+    }
+    for (const k of Object.keys(o)) if (k.endsWith(B) && !(k.slice(0, -B.length) in o)) o[k.slice(0, -B.length)] = o[k];
+    return filled;
+  }
+
+  // ---- Messwerte der nächsten DWD-Station (über Bright Sky, gibt DWD-Open-Data weiter) ----
+  const OBS_MAX_KM = 25, OBS_MAX_AGE_MIN = 90;
+  async function dwdObs(lat, lon) {
+    const r = await fetch(`https://api.brightsky.dev/current_weather?lat=${lat.toFixed(4)}&lon=${lon.toFixed(4)}&max_dist=${OBS_MAX_KM * 1000}`);
+    if (!r.ok) return null;
+    const j = await r.json(), w = j && j.weather;
+    if (!w || !w.timestamp || Date.now() - Date.parse(w.timestamp) > OBS_MAX_AGE_MIN * 60000) return null;
+    const src = Object.fromEntries((j.sources || []).map((x) => [x.id, x]));
+    const st = (field) => src[(w.fallback_source_ids || {})[field] ?? w.source_id] || null;
+    return { w, st, t: Date.parse(w.timestamp) };
+  }
+  const obsQuick = (la, lo) => Promise.race([dwdObs(la, lo).catch(() => null), new Promise((r) => setTimeout(() => r(null), 6000))]);
+  const stName = (s) => s ? s.station_name.replace(/\b([a-zäöü])/g, (m) => m.toUpperCase()).replace(/(\w)(\w*)/g, (m, a, b) => a + b.toLowerCase()) : "";
+  // Messwerte in f.current übernehmen, Modellwerte in f.model sichern
+  function applyObs(f, o) {
+    if (!o) return;
+    const c = f.current, w = o.w, k = { kmh: 1, ms: 1 / 3.6, kn: 1 / 1.852 }[unit];
+    f.model = { wind_speed_10m: c.wind_speed_10m, wind_gusts_10m: c.wind_gusts_10m, wind_direction_10m: c.wind_direction_10m,
+      temperature_2m: c.temperature_2m, visibility: c.visibility };
+    f.obs = { t: o.t };
+    if (w.wind_speed_10 != null && w.wind_direction_10 != null) {
+      c.wind_speed_10m = w.wind_speed_10 * k; c.wind_direction_10m = w.wind_direction_10;
+      if (w.wind_gust_speed_10 != null) c.wind_gusts_10m = Math.max(w.wind_gust_speed_10 * k, c.wind_speed_10m);
+      f.obs.wind = o.st("wind_speed_10");
+    }
+    if (w.temperature != null && w.dew_point != null) {
+      c.temperature_2m = w.temperature; c.dew_point_2m = w.dew_point;
+      if (w.relative_humidity != null) c.relative_humidity_2m = w.relative_humidity;
+      f.obs.temp = o.st("temperature");
+    }
+    if (w.visibility != null) { c.visibility = w.visibility; f.obs.vis = o.st("visibility"); }
   }
 
   let loading = 0;
@@ -553,16 +606,16 @@
         const c = await getPosition();
         gps = c;
         lat = c.latitude; lon = c.longitude;
-        const [f, n, d] = await Promise.all([forecast(lat, lon), reverseName(lat, lon), demQuick(lat, lon)]);
+        const [f, n, d, o] = await Promise.all([forecast(lat, lon), reverseName(lat, lon), demQuick(lat, lon), obsQuick(lat, lon)]);
         if (my !== loading) return;
-        applyDem(f, d);
+        applyDem(f, d); applyObs(f, o);
         render(f, n || "Mein Standort");
       } else {
         gps = null;
         ({ lat, lon, name } = source);
-        const [f, d] = await Promise.all([forecast(lat, lon), demQuick(lat, lon)]);
+        const [f, d, o] = await Promise.all([forecast(lat, lon), demQuick(lat, lon), obsQuick(lat, lon)]);
         if (my !== loading) return;
-        applyDem(f, d);
+        applyDem(f, d); applyObs(f, o);
         render(f, name);
       }
     } catch (e) {
@@ -597,6 +650,11 @@
     $("gust").textContent = `Böen ${fmt(c.wind_gusts_10m, wd)} ${u}`;
     $("dir").textContent = `aus ${cardinal(c.wind_direction_10m)} (${fmt(c.wind_direction_10m)}°)`;
     $("arrow").style.transform = `rotate(${c.wind_direction_10m}deg)`;
+    const ow = f.obs && f.obs.wind;
+    $("windSrc").innerHTML = ow
+      ? `Gemessen: DWD ${esc(stName(ow))} · ${fmt(ow.distance / 1000, ow.distance < 10000 ? 1 : 0)} km · ${t(f.obs.t / 1000)} Uhr<br>` +
+        `Modell ICON: ${fmt(f.model.wind_speed_10m, wd)} ${u}, Böen ${fmt(f.model.wind_gusts_10m, wd)}`
+      : `DWD-Modell ICON · keine aktuelle Messung einer DWD-Station < ${OBS_MAX_KM} km`;
 
     // Flugbedingungen (erst Modell, METAR wird nachgeladen)
     const flight = flightRows(f, metarState(f));
@@ -985,7 +1043,8 @@
       ["Spread (T − Taupunkt)", `${fmt(spread, 1)} °C`,
         spread < 1 ? "Nebel sehr wahrscheinlich" : spread < 2 ? "Nebel / Beschlag möglich" : null,
         spread < 2 ? null : spread < 4 ? "feucht, Nebel eher unwahrscheinlich" : "trocken, unkritisch"],
-      ["Luftfeuchte", `${fmt(c.relative_humidity_2m)} %`],
+      ["Luftfeuchte", `${fmt(c.relative_humidity_2m)} %`,
+        null, f.obs && f.obs.temp ? `gemessen DWD ${stName(f.obs.temp)} · ${fmt(f.obs.temp.distance / 1000, 0)} km` : "Modell ICON"],
     ];
     const r10 = (x) => Math.round(x / 10) * 10;
     if (ms && ms.status === "ok") {
@@ -1024,9 +1083,11 @@
     rows.push(["Wolkenbasis (geschätzt)", `${fmt(r10(base))} m ü. Grund`, base < 150 ? "tief" : null]);
     rows.push(["", `≈ ${fmt(r10(base + f.elevation))} m MSL`]);
     rows.push(["Bewölkung gesamt / tief", `${fmt(c.cloud_cover)} % / ${fmt(c.cloud_cover_low)} %`]);
-    rows.push(["Sichtweite (Modell)", vis == null ? "–" : vis >= 1000 ? `${fmt(vis / 1000, vis < 10000 ? 1 : 0)} km` : `${fmt(vis)} m`,
+    const ov = f.obs && f.obs.vis;
+    rows.push([ov ? "Sichtweite (gemessen)" : "Sichtweite (Modell)", vis == null ? "–" : vis >= 1000 ? `${fmt(vis / 1000, vis < 10000 ? 1 : 0)} km` : `${fmt(vis)} m`,
       vis != null && vis < 1500 ? "eingeschränkt" : null,
-      vis != null && vis >= 8000 && (c.relative_humidity_2m >= 90 || c.precipitation > 0 || spread < 2) ? "real vermutlich geringer" : null]);
+      ov ? `DWD ${stName(ov)} · ${fmt(ov.distance / 1000, 0)} km`
+        : vis != null && vis >= 8000 && (c.relative_humidity_2m >= 90 || c.precipitation > 0 || spread < 2) ? "real vermutlich geringer" : null]);
     const st = !ms || ms.status === "loading" ? "Flughafen-Wetter wird geladen …"
       : ms.status === "none" ? `Modell · kein Flughafen < ${METAR_RADIUS_KM} km`
       : "Modell · Flughafen-Wetter nicht abrufbar";
@@ -1102,6 +1163,7 @@
         ["Mittelwind", `${fmt(c.wind_speed_10m, wd)} ${u}`],
         ["Böen", `${fmt(c.wind_gusts_10m, wd)} ${u}`],
         ["Richtung", `aus ${cardinal(c.wind_direction_10m)} (${fmt(c.wind_direction_10m)}°)`],
+        ["Quelle", f.obs && f.obs.wind ? `gemessen DWD ${stName(f.obs.wind)} (${fmt(f.obs.wind.distance / 1000, 0)} km)` : "DWD-Modell ICON"],
       ]],
       ...(last.windH ? [[`Wind in Flughöhe ${last.windH.h} m`, [
         ["Wind", `${fmt(last.windH.w.v, wd)} ${u}`],
@@ -1168,7 +1230,7 @@
     });
 
     g.fillStyle = "#6e6e73"; g.font = `400 22px ${F}`;
-    g.fillText("Wetterdaten: Open-Meteo.com (CC BY 4.0) · Modellwerte, keine amtliche Flugwetterberatung", P, Hh - 70);
+    g.fillText("Daten: Deutscher Wetterdienst (Messung, ICON) via Bright Sky / Open-Meteo · keine amtl. Flugwetterberatung", P, Hh - 70);
     g.fillText(last.metar && last.metar.status === "ok" ? `Wolken & Sicht gemessen: METAR ${last.metar.m.icaoId} · WindWetter` : "Wolkenbasis geschätzt (Spread × 125 m) · WindWetter", P, Hh - 38);
     return { canvas: cv, now };
   }
