@@ -538,10 +538,19 @@
       // DWD-Modell ICON (ICON-D2 2 km, dahinter ICON-EU); Lücken (z. B. Sicht, Regenwahrscheinlichkeit) aus best_match
       models: "icon_seamless,best_match",
     });
-    const r = await fetch("https://api.open-meteo.com/v1/forecast?" + p);
-    if (!r.ok) throw new Error("Wetterdienst antwortet mit Fehler " + r.status + ".");
-    const f = await r.json();
-    f.modelFill = mergeModels(f.current, f.current_units) | mergeModels(f.hourly, f.hourly_units);
+    const get = async (q) => {
+      const r = await fetch("https://api.open-meteo.com/v1/forecast?" + q);
+      if (!r.ok) { const e = new Error("Wetterdienst antwortet mit Fehler " + r.status + "."); e.status = r.status; throw e; }
+      return r.json();
+    };
+    let f = null;
+    try {
+      f = await get(p);
+      mergeModels(f.current); mergeModels(f.hourly);
+      if (!f.current || f.current.wind_speed_10m == null || !f.hourly || !Array.isArray(f.hourly.wind_speed_120m)) f = null;
+      else f.icon = true;
+    } catch (e) { if (e.status === 429) throw e; }
+    if (!f) { p.delete("models"); f = await get(p); } // Absicherung: ohne Modellwahl wie bisher
     return f;
   }
   // Mehrere Modelle kommen mit Suffix (…_icon_seamless / …_best_match). Zusammenführen: DWD ICON zuerst.
@@ -654,7 +663,7 @@
     $("windSrc").innerHTML = ow
       ? `Gemessen: DWD ${esc(stName(ow))} · ${fmt(ow.distance / 1000, ow.distance < 10000 ? 1 : 0)} km · ${t(f.obs.t / 1000)} Uhr<br>` +
         `Modell ICON: ${fmt(f.model.wind_speed_10m, wd)} ${u}, Böen ${fmt(f.model.wind_gusts_10m, wd)}`
-      : `DWD-Modell ICON · keine aktuelle Messung einer DWD-Station < ${OBS_MAX_KM} km`;
+      : `${f.icon ? "DWD-Modell ICON" : "Modell"} · keine aktuelle Messung einer DWD-Station < ${OBS_MAX_KM} km`;
 
     // Flugbedingungen (erst Modell, METAR wird nachgeladen)
     const flight = flightRows(f, metarState(f));
